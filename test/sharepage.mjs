@@ -1,6 +1,8 @@
 import { authHeaders } from "./_auth.mjs"
 import { inflateRawSync } from "node:zlib"
+import sharp from "sharp"
 const BASE = process.env.BASE
+const ORIGIN = new URL(BASE).origin
 const AUTH = await authHeaders(BASE)
 let pass = 0, fail = 0
 const check = (n, ok, extra) => { if (ok) { pass++; console.log("PASS", n) } else { fail++; console.log("FAIL", n, JSON.stringify(extra ?? "").slice(0, 200)) } }
@@ -19,7 +21,7 @@ async function upload(name, buf, parentId) {
 const tag = Date.now()
 
 // --- file share: image preview ---
-const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex")
+const png = await sharp({ create: { width: 640, height: 480, channels: 3, background: "#357acc" } }).png().toBuffer()
 const imgId = await upload("预览图-" + tag + ".png", png)
 const share = await j("/api/shares", { method: "POST", body: JSON.stringify({ nodeId: imgId, ttlHours: 24 }) })
 check("file share created", share.status === 200 && !!share.data.token, share.data)
@@ -38,6 +40,10 @@ await inline.arrayBuffer()
 const attach = await fetch(BASE + "/s/" + token + "/download?p=" + imgId)
 check("plain download is attachment", (attach.headers.get("content-disposition") || "").startsWith("attachment"), attach.headers.get("content-disposition"))
 await attach.arrayBuffer()
+const shareList = await j("/api/shares")
+const listed = shareList.data.items.find((item) => item.token === token)
+check("only attachment counts as a download", listed.downloads === 1, listed.downloads)
+check("image share metadata includes a versioned thumbnail URL", listed.thumbnail.startsWith(listed.url + "/thumbnail?v=webp-1-"), listed.thumbnail)
 
 // --- html never renders inline (same-origin XSS guard) ---
 const evilId = await upload("evil-" + tag + ".html", Buffer.from("<script>alert(1)</script>"))
@@ -51,6 +57,8 @@ const folder = await j("/api/folders", { method: "POST", body: JSON.stringify({ 
 const sub = await j("/api/folders", { method: "POST", body: JSON.stringify({ name: "子目录", parentId: folder.data.id }) })
 const innerId = await upload("内部.txt", Buffer.from("hello inner"), sub.data.id)
 const topId = await upload("顶层.txt", Buffer.from("hello top"), folder.data.id)
+const firstImage = await upload("01-photo.png", png, folder.data.id)
+const secondImage = await upload("02-photo.png", png, folder.data.id)
 
 const folderShare = await j("/api/shares", { method: "POST", body: JSON.stringify({ nodeId: folder.data.id, ttlHours: 24 }) })
 check("folder share created", folderShare.status === 200 && !!folderShare.data.token, folderShare.data)
@@ -59,7 +67,39 @@ const ftoken = folderShare.data.token
 const folderPage = await (await fetch(BASE + "/s/" + ftoken)).text()
 check("folder page lists children", folderPage.includes("顶层.txt") && folderPage.includes("子目录"), folderPage.slice(0, 200))
 check("folder page offers zip", folderPage.includes("打包下载"), "missing")
-check("folder page hides size of folders", folderPage.includes("打开"), "missing")
+check("folder page has a folder label", folderPage.includes('class="file-meta">文件夹'), "missing")
+check("folder lists lazy, versioned image thumbnails", folderPage.includes("/thumbnail?p=" + firstImage + "&amp;v=webp-1-") && folderPage.includes('data-thumbnail='), "missing")
+check("folder lists a direct attachment link", folderPage.includes("/download?p=" + topId), "missing")
+check("folder has one dialog for mixed file previews", folderPage.includes("<dialog") && folderPage.includes('data-preview="image"') && folderPage.includes('data-preview="text"'), "missing")
+const css = await fetch(BASE + "/share.css")
+check("share assets work without sign-in", css.ok && css.headers.get("content-type")?.startsWith("text/css"), css.status)
+await css.arrayBuffer()
+
+const thumbnailUrl = BASE + "/s/" + ftoken + "/thumbnail?p=" + firstImage
+const thumbnail = await fetch(thumbnailUrl)
+const thumbnailBytes = Buffer.from(await thumbnail.arrayBuffer())
+check("shared thumbnail is a smaller WebP", thumbnail.ok && thumbnail.headers.get("content-type") === "image/webp" && thumbnailBytes.length < png.length, thumbnail.status)
+if (thumbnail.ok) {
+  const dimensions = await sharp(thumbnailBytes).metadata()
+  check("thumbnail fits 192 px", dimensions.width === 192 && dimensions.height === 144, dimensions)
+}
+const etag = thumbnail.headers.get("etag")
+const notModified = await fetch(thumbnailUrl, { headers: { "if-none-match": etag || "" } })
+check("thumbnail can be revalidated", notModified.status === 304, notModified.status)
+const imagePage = await (await fetch(BASE + "/s/" + ftoken + "?p=" + firstImage)).text()
+check("image gallery links to the next image", imagePage.includes('id="next-image"') && imagePage.includes("?p=" + secondImage) && imagePage.includes("1 / 2"), "missing")
+check("direct file page links back to folder", imagePage.includes("返回文件列表"), "missing")
+const privateFiles = await j("/api/files?parent=" + folder.data.id)
+const privateThumbPath = privateFiles.data.items.find((item) => item.id === firstImage).thumbnail
+const privateThumb = await fetch(ORIGIN + privateThumbPath, { headers: AUTH })
+check("private list uses a versioned WebP endpoint", privateThumb.ok && privateThumb.headers.get("content-type") === "image/webp", privateThumb.status)
+await privateThumb.arrayBuffer()
+const privateAnonymous = await fetch(ORIGIN + privateThumbPath)
+check("private thumbnail requires sign-in", privateAnonymous.status === 401, privateAnonymous.status)
+await privateAnonymous.arrayBuffer()
+const outdated = await fetch(thumbnailUrl + "&v=old-version")
+check("stale version cannot seed the cache with a replacement", outdated.status === 404, outdated.status)
+await outdated.arrayBuffer()
 
 const subPage = await (await fetch(BASE + "/s/" + ftoken + "?p=" + sub.data.id)).text()
 check("navigates into subfolder", subPage.includes("内部.txt"), subPage.slice(0, 200))
@@ -70,7 +110,7 @@ const zipRes = await fetch(BASE + "/s/" + ftoken + "/download?p=" + folder.data.
 const zipBuf = Buffer.from(await zipRes.arrayBuffer())
 check("zip content-type", zipRes.headers.get("content-type") === "application/zip", zipRes.headers.get("content-type"))
 check("zip magic bytes", zipBuf.slice(0, 2).toString() === "PK", zipBuf.slice(0, 4).toString("hex"))
-check("zip has entry count header", Number(zipRes.headers.get("x-entry-count")) === 2, zipRes.headers.get("x-entry-count"))
+check("zip has entry count header", Number(zipRes.headers.get("x-entry-count")) === 4, zipRes.headers.get("x-entry-count"))
 
 // parse the zip central directory to confirm names and that content inflates
 function readZip(buf) {
@@ -101,12 +141,18 @@ check("outside node refused on page", leakPage.status === 404, leakPage.status)
 const leakDl = await fetch(BASE + "/s/" + ftoken + "/download?p=" + outside)
 check("outside node refused on download", leakDl.status === 404, leakDl.status)
 await leakDl.arrayBuffer()
+const leakThumbnail = await fetch(BASE + "/s/" + ftoken + "/thumbnail?p=" + imgId)
+check("outside image refused on thumbnail", leakThumbnail.status === 404, leakThumbnail.status)
+await leakThumbnail.arrayBuffer()
 const sibling = await fetch(BASE + "/s/" + token + "/download?p=" + folder.data.id)
 check("other share cannot reach this folder", sibling.status === 404, sibling.status)
 await sibling.arrayBuffer()
 
 // --- revoked link ---
 await j("/api/shares/" + ftoken, { method: "DELETE" })
+const revokedThumbnail = await fetch(thumbnailUrl, { headers: { "if-none-match": etag || "" } })
+check("revoked thumbnail cannot be revalidated", revokedThumbnail.status === 404, revokedThumbnail.status)
+await revokedThumbnail.arrayBuffer()
 const revoked = await fetch(BASE + "/s/" + ftoken)
 const revokedBody = await revoked.text()
 check("revoked link 404 page", revoked.status === 404 && revokedBody.includes("不存在"), revoked.status)
@@ -119,4 +165,4 @@ await j("/api/nodes/" + outside + "?purge=1", { method: "DELETE" })
 
 console.log("---")
 console.log("pass=" + pass + " fail=" + fail)
-process.exit(fail === 0 ? 0 : 1)
+process.exitCode = fail === 0 ? 0 : 1

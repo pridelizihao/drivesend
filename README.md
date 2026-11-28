@@ -41,15 +41,15 @@
 | 断点下载 | 标准 HTTP Range（206），大文件可续传 |
 | 传输站 | 手机上传 → 其他设备实时弹通知 → 「保存」或「保存并删除」 |
 | 分享链接 | 1 小时 / 24 小时 / 7 天 / 永久，可撤销；文件和文件夹都能分享 |
-| 分享落地页 | 打开即预览：图片/PDF/音视频/文本直接看，不用先下载 |
-| 文件夹分享 | 接收方可逐层浏览、单独下载，或一键打包成 zip |
+| 分享落地页 | 文件夹内可原地预览图片、PDF、音视频和文本，切换同目录文件或关闭预览回到原处 |
+| 文件夹分享 | 接收方可逐层浏览，图片按需加载 WebP 缩略图，文件可直接下载，文件夹可打包成 zip |
 | 文件管理 | 目录树、新建文件夹、重命名、拖拽移动、多选批量操作 |
 | 回收站 | 删除先进回收站，30 天后自动清除，可随时恢复或彻底删除 |
 | 搜索 | 全盘按文件名搜索（FTS5 trigram 索引，中文子串也能命中；短查询回退 LIKE） |
 | 分页 | 目录按需加载，每页 200 项，超出显示「加载更多」 |
 | 断点续传 | 上传会话存在数据库里，服务重启后仍可从已写入的偏移继续 |
 | 在线预览 | 图片、PDF、视频、音频、文本直接在页面内打开，可左右切换同目录文件 |
-| 图片缩略图 | 列表中以缩略图代替通用图标（懒加载，超过 8 MB 的图片回退为图标） |
+| 图片缩略图 | 网盘和分享列表按需生成 WebP 小图，按内容版本在浏览器中缓存，无法生成时显示文件图标 |
 | PDF 缩略图 | 用 pdf.js 渲染第一页作为列表缩略图（并发 2，懒加载） |
 | PDF 阅读器 | 自绘阅读器：翻页、缩放、适应宽度、Ctrl+滚轮缩放、方向键翻页 |
 | PDF 缩略图 | 用 pdf.js 渲染第一页作为列表缩略图（并发 2，懒加载） |
@@ -81,6 +81,7 @@
 ```bash
 git clone git@github.com:pridelizihao/drivesend.git
 cd drivesend
+npm ci
 node src/server.ts
 ```
 
@@ -100,6 +101,8 @@ node src/server.ts
 | `BASE_PATH` | 空 | 子路径部署前缀，如 `/drive` |
 | `INBOX_TTL_H` | `24` | 传输站文件存活小时数 |
 | `TRASH_TTL_H` | `720` | 回收站保留小时数（默认 30 天） |
+| `MAX_VERSIONS` | `10` | 每个文件保留的历史版本数，0 表示不保留 |
+| `SHARE_RATE_MAX` | `120` | 同一 IP 十分钟内允许的分享下载次数，0 表示不限 |
 
 ## 架构
 
@@ -166,6 +169,10 @@ DELETE /api/nodes/:id              删除，进入回收站
 DELETE /api/nodes/:id?purge=1      永久删除（不经过回收站）
 POST   /api/nodes/:id/restore      从回收站恢复
 GET    /api/nodes/:id/versions     历史版本列表
+GET    /api/nodes/:id/versions/:vid/download  下载某个历史版本
+POST   /api/nodes/:id/versions/:vid/restore   回滚到某个历史版本
+GET    /api/zip?node=<id>          把文件夹打包成 zip
+GET    /health                     健康检查（无需鉴权）
 GET    /view/:id                   独立阅读页（原生 PDF 阅读器 + 上传新版本）
 GET    /api/trash                  回收站列表
 DELETE /api/trash                  清空回收站
@@ -283,6 +290,8 @@ node test/share.mjs      # 分享链接去重（4 项断言）
 node test/paging.mjs     # 分页、全文检索、上传持久化、事务（17 项断言）
 node test/sharepage.mjs  # 分享页预览、文件夹浏览、zip、越权访问（23 项断言）
 node test/subpath.mjs    # 子路径部署：所有内部链接必须带 BASE_PATH 前缀（11 项断言）
+node test/versions.mjs   # 历史版本下载、回滚与清理（10 项断言）
+node test/ops.mjs        # 健康检查、安全头、PWA 资源、文件夹打包（13 项断言）
 node test/sha256.mjs     # 纯 JS SHA-256 与原生实现比对
 ```
 
@@ -304,6 +313,9 @@ BASE=https://drive.example.com/drive DS_AUTH=<token> node test/smoke.mjs
 - [x] 账号密码登录、存储配额
 - [x] 写操作事务化、上传会话持久化、目录分页、FTS5 全文检索
 - [x] 分享页预览、文件夹分享与打包下载
+- [x] 历史版本下载与回滚、上传并行分块、PWA、夜间模式
+- [x] 健康检查、优雅退出、安全响应头、分享下载限速
+- [x] GitHub Actions 运行全部测试套件
 - [ ] 局域网直连（mDNS 发现 + 不经服务器的直传）
 - [ ] 块级去重与增量同步
 - [ ] 回收站

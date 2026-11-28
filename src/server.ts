@@ -6,7 +6,9 @@ import { extname, join, resolve } from "node:path"
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto"
 import { openDb } from "./db.ts"
 import { MIME, blobPath, ensureParent, fileExists, hashFile, removeQuiet } from "./storage.ts"
-import { renderSharePage, renderShareError } from "./sharepage.ts"
+import { previewKind, renderSharePage, renderShareError } from "./sharepage.ts"
+import { hasShareThumbnail, shareThumbnail, thumbnailHref, thumbnailVersion } from "./sharethumbnail.ts"
+import type { ThumbnailNode } from "./sharethumbnail.ts"
 import { streamZip } from "./zip.ts"
 import type { ZipEntry } from "./zip.ts"
 
@@ -22,6 +24,24 @@ const INBOX = "inbox"
 const INBOX_TTL_H = Number(process.env.INBOX_TTL_H ?? 24)
 const INBOX_TTL = INBOX_TTL_H * 3600 * 1000
 const TRASH_TTL_H = Number(process.env.TRASH_TTL_H ?? 720)
+const MAX_VERSIONS = Math.max(0, Number(process.env.MAX_VERSIONS ?? 10))
+const VERSION = "0.2.0"
+const SHARE_RATE_WINDOW = 10 * 60 * 1000
+const SHARE_RATE_MAX = Number(process.env.SHARE_RATE_MAX ?? 120)
+const shareHits = new Map<string, { count: number; resetAt: number }>()
+
+/** Public download links can be forwarded widely, so cap them per client. */
+function shareAllowed(ip: string): boolean {
+  if (SHARE_RATE_MAX <= 0) return true
+  const now = Date.now()
+  const entry = shareHits.get(ip)
+  if (!entry || entry.resetAt < now) {
+    shareHits.set(ip, { count: 1, resetAt: now + SHARE_RATE_WINDOW })
+    return true
+  }
+  entry.count += 1
+  return entry.count <= SHARE_RATE_MAX
+}
 const TRASH_TTL = TRASH_TTL_H * 3600 * 1000
 const TOKEN = process.env.DS_TOKEN ?? ""
 const QUOTA_BYTES = Number(process.env.QUOTA_BYTES ?? 15 * 1024 * 1024 * 1024)
@@ -276,6 +296,23 @@ function collectZipEntries(rootId: string): { entries: ZipEntry[]; total: number
   return { entries, total }
 }
 
+/** Keep only the newest MAX_VERSIONS entries per node and release the rest. */
+function pruneVersions(nodeId: string): string[] {
+  if (MAX_VERSIONS <= 0) return []
+  const rows = db.prepare("SELECT id, blob_hash FROM versions WHERE node_id = ? ORDER BY created_at DESC").all(nodeId) as any[]
+  if (rows.length <= MAX_VERSIONS) return []
+  const dropped = rows.slice(MAX_VERSIONS)
+  const hashes: string[] = []
+  tx(() => {
+    for (const row of dropped) {
+      db.prepare("DELETE FROM versions WHERE id = ?").run(row.id)
+      db.prepare("UPDATE blobs SET refs = refs - 1 WHERE hash = ?").run(row.blob_hash)
+      hashes.push(row.blob_hash)
+    }
+  })
+  return hashes
+}
+
 function subtreeIds(id: string): string[] {
   const out: string[] = []
   const stack: string[] = [id]
@@ -367,6 +404,26 @@ async function streamFile(req: IncomingMessage, res: ServerResponse, file: strin
   }
   res.writeHead(200, { ...base, "content-length": info.size } as any)
   createReadStream(file).pipe(res)
+}
+
+async function serveThumbnail(req: IncomingMessage, res: ServerResponse, node: ThumbnailNode | undefined, version: string | null): Promise<void> {
+  if (node?.kind !== "file" || !node.blob_hash || !hasShareThumbnail(node.name, node.size)) {
+    return fail(res, 404, "缩略图不可用")
+  }
+  const current = thumbnailVersion(node.blob_hash)
+  if (version !== null && version !== current) return fail(res, 404, "缩略图已更新")
+  const file = blobPath(BLOBS, node.blob_hash)
+  if (!(await fileExists(file))) return fail(res, 410, "blob missing")
+  const headers = { "cache-control": "private, no-cache", etag: '"' + current + '"' }
+  if (req.headers["if-none-match"] === headers.etag) {
+    res.writeHead(304, headers)
+    res.end()
+    return
+  }
+  const image = await shareThumbnail(file, node.blob_hash)
+  if (!image) return fail(res, 404, "缩略图不可用")
+  res.writeHead(200, { ...headers, "content-type": "image/webp", "content-length": image.length, "x-content-type-options": "nosniff" })
+  res.end(image)
 }
 
 function escapeHtml(s: string): string {
@@ -654,6 +711,26 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   const method = req.method ?? "GET"
 
+  // Defaults for every response; individual handlers may override.
+  if (!res.headersSent) {
+    res.setHeader("x-content-type-options", "nosniff")
+    res.setHeader("referrer-policy", "no-referrer")
+    res.setHeader("x-frame-options", "SAMEORIGIN")
+  }
+
+  if (method === "GET" && path === "/health") {
+    return sendJson(res, 200, {
+      ok: true,
+      uptime: Math.round(process.uptime()),
+      version: VERSION,
+      storage: { usedBytes: usedBytes(), quotaBytes: QUOTA_BYTES },
+    })
+  }
+
+  if (method === "GET" && ["/style.css", "/share.css", "/share.js", "/thumbnail.js"].includes(path)) {
+    return serveStatic(req, res, path)
+  }
+
   if (method === "POST" && path === "/api/auth/setup") {
     if (userCount() > 0) return fail(res, 400, "账户已存在")
     const body = await readJson(req)
@@ -736,7 +813,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       res.end(loginPage())
       return
     }
-    if (!path.startsWith("/s/") && !authed(req, url)) {
+    // The shell stays behind auth, but static assets must load for the service
+    // worker and the install prompt, which the browser fetches without our help.
+    const isPublicAsset = method === "GET" && (
+      path === "/sw.js" || path === "/manifest.webmanifest" || path === "/app.js" ||
+      path === "/style.css" || path === "/sha256.js" || path === "/qrcode.js" ||
+      path.startsWith("/icons/") || path.startsWith("/vendor/")
+    )
+    if (!path.startsWith("/s/") && !isPublicAsset && !authed(req, url)) {
       if (path.startsWith("/api/")) return fail(res, 401, "unauthorized")
       res.writeHead(401, { "content-type": "text/html; charset=utf-8" })
       res.end(loginPage())
@@ -769,8 +853,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0))
     const total = (db.prepare("SELECT COUNT(*) AS c FROM nodes WHERE parent_id IS ? AND deleted = 0 AND id <> 'inbox'").get(parent) as any).c as number
     const rows = db.prepare(
-      "SELECT id, name, kind, size, blob_hash, mtime FROM nodes WHERE parent_id IS ? AND deleted = 0 AND id <> 'inbox' " +
-      "ORDER BY (kind = 'folder') DESC, name COLLATE NOCASE ASC LIMIT ? OFFSET ?"
+      "SELECT n.id, n.name, n.kind, n.size, n.blob_hash, n.mtime, " +
+      "(SELECT COUNT(*) FROM versions v WHERE v.node_id = n.id) AS version_count " +
+      "FROM nodes n WHERE n.parent_id IS ? AND n.deleted = 0 AND n.id <> 'inbox' " +
+      "ORDER BY (n.kind = 'folder') DESC, n.name COLLATE NOCASE ASC LIMIT ? OFFSET ?"
     ).all(parent, limit, offset) as any[]
     const crumbs: Array<{ id: string; name: string }> = []
     let cur = parent
@@ -788,7 +874,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       offset,
       limit,
       hasMore: offset + rows.length < total,
-      items: rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, size: r.size, hash: r.blob_hash, mtime: r.mtime })),
+      items: rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, size: r.size, hash: r.blob_hash, mtime: r.mtime, versions: r.version_count, thumbnail: thumbnailHref(BASE + "/api/thumbnail/" + r.id, r) })),
     })
   }
 
@@ -909,6 +995,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         db.prepare("INSERT INTO blobs (hash, size, refs, created_at) VALUES (?, ?, 1, ?) ON CONFLICT(hash) DO UPDATE SET refs = refs + 1").run(actual, info.size, Date.now())
         db.prepare("UPDATE nodes SET blob_hash = ?, size = ?, mtime = ? WHERE id = ?").run(actual, info.size, Date.now(), node.id)
       })
+      const pruned = pruneVersions(node.id)
+      if (pruned.length > 0) collectGarbage(pruned)
       broadcast("files", { replaced: node.id })
       return sendJson(res, 200, { nodeId: node.id, hash: actual, size: info.size, replaced: true })
     }
@@ -943,9 +1031,62 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (!node) return fail(res, 404, "not found")
     const rows = db.prepare("SELECT id, blob_hash, size, created_at FROM versions WHERE node_id = ? ORDER BY created_at DESC LIMIT 50").all(node.id) as any[]
     return sendJson(res, 200, {
-      current: { size: node.size, hash: node.blob_hash },
-      items: rows.map((r) => ({ id: r.id, size: r.size, at: r.created_at })),
+      current: { size: node.size, hash: node.blob_hash, at: null },
+      maxVersions: MAX_VERSIONS,
+      items: rows.map((r) => ({ id: r.id, size: r.size, at: r.created_at, hash: r.blob_hash })),
     })
+  }
+
+  const versionFileMatch = /^\/api\/nodes\/([0-9a-f-]+)\/versions\/([0-9a-f-]+)\/download$/.exec(path)
+  if (versionFileMatch && method === "GET") {
+    const node = db.prepare("SELECT id, name FROM nodes WHERE id = ? AND deleted = 0").get(versionFileMatch[1]) as any
+    if (!node) return fail(res, 404, "not found")
+    const version = db.prepare("SELECT blob_hash FROM versions WHERE id = ? AND node_id = ?").get(versionFileMatch[2], node.id) as any
+    if (!version) return fail(res, 404, "version not found")
+    const file = blobPath(BLOBS, version.blob_hash)
+    if (!(await fileExists(file))) return fail(res, 410, "blob missing")
+    return streamFile(req, res, file, node.name)
+  }
+
+  const versionRestoreMatch = /^\/api\/nodes\/([0-9a-f-]+)\/versions\/([0-9a-f-]+)\/restore$/.exec(path)
+  if (versionRestoreMatch && method === "POST") {
+    const node = db.prepare("SELECT id, blob_hash, size FROM nodes WHERE id = ? AND deleted = 0").get(versionRestoreMatch[1]) as any
+    if (!node) return fail(res, 404, "not found")
+    const version = db.prepare("SELECT id, blob_hash, size FROM versions WHERE id = ? AND node_id = ?").get(versionRestoreMatch[2], node.id) as any
+    if (!version) return fail(res, 404, "version not found")
+    if (!(await fileExists(blobPath(BLOBS, version.blob_hash)))) return fail(res, 410, "blob missing")
+    tx(() => {
+      // The current content becomes the newest history entry, the chosen one goes live.
+      db.prepare("DELETE FROM versions WHERE id = ?").run(version.id)
+      if (node.blob_hash) {
+        db.prepare("INSERT INTO versions (id, node_id, blob_hash, size, created_at) VALUES (?, ?, ?, ?, ?)").run(
+          randomUUID(), node.id, node.blob_hash, node.size ?? 0, Date.now()
+        )
+        db.prepare("UPDATE blobs SET refs = refs - 1 WHERE hash = ?").run(node.blob_hash)
+      }
+      db.prepare("UPDATE blobs SET refs = refs + 1 WHERE hash = ?").run(version.blob_hash)
+      db.prepare("UPDATE nodes SET blob_hash = ?, size = ?, mtime = ? WHERE id = ?").run(version.blob_hash, version.size, Date.now(), node.id)
+    })
+    broadcast("files", { replaced: node.id })
+    return sendJson(res, 200, { ok: true, nodeId: node.id, size: version.size })
+  }
+
+  if (method === "GET" && path === "/api/zip") {
+    const nodeId = url.searchParams.get("node")
+    const node = nodeId
+      ? (db.prepare("SELECT id, name, kind FROM nodes WHERE id = ? AND deleted = 0").get(nodeId) as any)
+      : null
+    if (!node || node.kind !== "folder") return fail(res, 404, "folder not found")
+    const { entries } = collectZipEntries(node.id)
+    if (entries.length === 0) return fail(res, 404, "空文件夹")
+    res.writeHead(200, {
+      "content-type": "application/zip",
+      "content-disposition": contentDisposition(node.name + ".zip"),
+      "cache-control": "no-store",
+      "x-entry-count": String(entries.length),
+    })
+    await streamZip(res, entries)
+    return
   }
 
   if (method === "GET" && path === "/api/pair-url") {
@@ -1069,7 +1210,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       try {
         const match = '"' + raw.replace(/"/g, '""') + '"'
         rows = db.prepare(
-          "SELECT n.id, n.name, n.kind, n.size, n.parent_id, n.mtime FROM nodes_fts f JOIN nodes n ON n.rowid = f.rowid " +
+          "SELECT n.id, n.name, n.kind, n.size, n.parent_id, n.mtime, n.blob_hash FROM nodes_fts f JOIN nodes n ON n.rowid = f.rowid " +
           "WHERE nodes_fts MATCH ? AND n.deleted = 0 AND n.id <> ? ORDER BY n.mtime DESC LIMIT 100"
         ).all(match, INBOX) as any[]
       } catch (err: any) {
@@ -1080,7 +1221,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (rows.length === 0) {
       const like = "%" + raw.replace(/[\\%_]/g, (ch) => "\\" + ch) + "%"
       rows = db.prepare(
-        "SELECT id, name, kind, size, parent_id, mtime FROM nodes WHERE deleted = 0 AND id <> ? AND name LIKE ? ESCAPE '\\' ORDER BY mtime DESC LIMIT 100"
+        "SELECT id, name, kind, size, parent_id, mtime, blob_hash FROM nodes WHERE deleted = 0 AND id <> ? AND name LIKE ? ESCAPE '\\' ORDER BY mtime DESC LIMIT 100"
       ).all(INBOX, like) as any[]
     }
     const items = rows.map((r) => {
@@ -1093,7 +1234,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         path.unshift(row.name)
         cur = row.parent_id
       }
-      return { id: r.id, name: r.name, kind: r.kind, size: r.size, parentId: r.parent_id, mtime: r.mtime, path: path.join(" / ") }
+      return { id: r.id, name: r.name, kind: r.kind, size: r.size, parentId: r.parent_id, mtime: r.mtime, path: path.join(" / "), thumbnail: thumbnailHref(BASE + "/api/thumbnail/" + r.id, r) }
     })
     return sendJson(res, 200, { items, query: raw })
   }
@@ -1104,6 +1245,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       items: rows.map((r) => ({ id: r.id, name: r.name, size: r.size, at: r.mtime, expiresAt: r.expires_at })),
       ttlHours: INBOX_TTL_H,
     })
+  }
+
+  const thumbnailMatch = /^\/api\/thumbnail\/([0-9a-f-]+)$/.exec(path)
+  if (thumbnailMatch && method === "GET") {
+    const node = db.prepare("SELECT name, kind, size, blob_hash FROM nodes WHERE id = ? AND deleted = 0").get(thumbnailMatch[1]) as ThumbnailNode | undefined
+    return serveThumbnail(req, res, node, url.searchParams.get("v"))
   }
 
   const downloadMatch = /^\/api\/download\/([0-9a-f-]+)$/.exec(path)
@@ -1142,9 +1289,15 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   if (method === "GET" && path === "/api/shares") {
-    const rows = db.prepare("SELECT s.token, s.expires_at, s.created_at, s.downloads, n.name, n.kind, n.size FROM shares s JOIN nodes n ON n.id = s.node_id WHERE n.deleted = 0 ORDER BY s.created_at DESC LIMIT 100").all() as any[]
+    const rows = db.prepare("SELECT s.token, s.expires_at, s.created_at, s.downloads, n.name, n.kind, n.size, n.blob_hash FROM shares s JOIN nodes n ON n.id = s.node_id WHERE n.deleted = 0 ORDER BY s.created_at DESC LIMIT 100").all() as any[]
+    const now = Date.now()
     return sendJson(res, 200, {
-      items: rows.map((r) => ({ token: r.token, name: r.name, kind: r.kind, size: r.size, expiresAt: r.expires_at, createdAt: r.created_at, downloads: r.downloads, url: BASE + "/s/" + r.token, expired: r.expires_at !== null && r.expires_at < Date.now() })),
+      items: rows.map((r) => {
+        const url = BASE + "/s/" + r.token
+        const expired = r.expires_at !== null && r.expires_at <= now
+        const thumbnail = expired ? null : thumbnailHref(url + "/thumbnail", r)
+        return { token: r.token, name: r.name, kind: r.kind, size: r.size, expiresAt: r.expires_at, createdAt: r.created_at, downloads: r.downloads, url, expired, thumbnail }
+      }),
     })
   }
 
@@ -1154,35 +1307,44 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return sendJson(res, 200, { ok: true })
   }
 
-  const pubMatch = /^\/s\/([A-Za-z0-9_-]+)(\/download)?$/.exec(path)
+  const pubMatch = /^\/s\/([A-Za-z0-9_-]+)(?:\/(download|thumbnail))?$/.exec(path)
   if (pubMatch && method === "GET") {
     const row = db.prepare("SELECT s.token, s.expires_at, s.node_id, n.name, n.kind, n.size, n.blob_hash FROM shares s JOIN nodes n ON n.id = s.node_id WHERE s.token = ? AND n.deleted = 0").get(pubMatch[1]) as any
-    if (!row || (row.expires_at !== null && row.expires_at < Date.now())) {
-      const html = renderShareError(row ? "链接已过期" : "链接不存在或已被删除")
-      res.writeHead(row ? 410 : 404, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html) })
+    const action = pubMatch[2]
+    if (!row || (row.expires_at !== null && row.expires_at <= Date.now())) {
+      const message = row ? "链接已过期" : "链接不存在或已被删除"
+      if (action === "thumbnail") return fail(res, row ? 410 : 404, message)
+      const html = renderShareError(BASE, message)
+      res.writeHead(row ? 410 : 404, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html), "cache-control": "no-store" })
       res.end(html)
       return
     }
     const requested = url.searchParams.get("p")
     const node = resolveShareNode(row.node_id, requested)
     if (!node) {
-      const html = renderShareError("内容不存在")
-      res.writeHead(404, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html) })
+      if (action === "thumbnail") return fail(res, 404, "内容不存在")
+      const html = renderShareError(BASE, "内容不存在")
+      res.writeHead(404, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html), "cache-control": "no-store" })
       res.end(html)
       return
     }
 
-    if (pubMatch[2]) {
-      db.prepare("UPDATE shares SET downloads = downloads + 1 WHERE token = ?").run(row.token)
+    if (action === "thumbnail") {
+      return serveThumbnail(req, res, node, url.searchParams.get("v"))
+    }
+
+    if (action === "download") {
       if (node.kind === "file") {
         if (!node.blob_hash) return fail(res, 404, "not found")
         const file = blobPath(BLOBS, node.blob_hash)
         if (!(await fileExists(file))) return fail(res, 410, "blob missing")
         const inline = url.searchParams.get("inline") === "1"
+        if (!inline) db.prepare("UPDATE shares SET downloads = downloads + 1 WHERE token = ?").run(row.token)
         return streamFile(req, res, file, node.name, inline, node.blob_hash)
       }
       const { entries, total } = collectZipEntries(node.id)
       if (entries.length === 0) return fail(res, 404, "空文件夹")
+      db.prepare("UPDATE shares SET downloads = downloads + 1 WHERE token = ?").run(row.token)
       const size = entries.reduce((sum, entry) => sum + entry.size, 0)
       console.log("[zip]", node.name, entries.length + " entries", Math.round(size / 1024) + "KB")
       res.writeHead(200, {
@@ -1197,20 +1359,26 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     }
 
     const crumbs = shareCrumbs(row.node_id, node.id)
+    const parent = crumbs.at(-2)
+    const images = parent && node.kind === "file" && previewKind(node.name) === "image"
+      ? (db.prepare("SELECT id, name FROM nodes WHERE parent_id = ? AND kind = 'file' AND deleted = 0 ORDER BY name COLLATE NOCASE, id").all(parent.id) as { id: string; name: string }[])
+        .filter((entry) => previewKind(entry.name) === "image")
+      : []
     const children = node.kind === "folder"
-      ? (db.prepare("SELECT id, name, kind, size FROM nodes WHERE parent_id = ? AND deleted = 0 ORDER BY (kind = 'folder') DESC, name COLLATE NOCASE").all(node.id) as any[])
+      ? (db.prepare("SELECT id, name, kind, size, blob_hash FROM nodes WHERE parent_id = ? AND deleted = 0 ORDER BY (kind = 'folder') DESC, name COLLATE NOCASE, id").all(node.id) as { id: string; name: string; kind: string; size: number; blob_hash: string | null }[])
       : []
     const totalBytes = children.reduce((sum: number, child: any) => sum + (child.size || 0), 0)
     const html = renderSharePage({
       base: BASE,
       token: row.token,
       expiresAt: row.expires_at,
-      node: { id: node.id, name: node.name, kind: node.kind, size: node.size, blob_hash: node.blob_hash },
+      node,
       crumbs,
-      children: children.map((c: any) => ({ id: c.id, name: c.name, kind: c.kind, size: c.size })),
+      children,
+      images,
       totalBytes,
     })
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html) })
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html), "cache-control": "no-store", "referrer-policy": "no-referrer" })
     res.end(html)
     return
   }
@@ -1261,6 +1429,21 @@ setInterval(async () => {
 }, 30000).unref()
 
 server.listen(PORT, HOST, () => {
-  console.log("DriveSend listening on http://" + HOST + ":" + PORT)
+  console.log("DriveSend " + VERSION + " listening on http://" + HOST + ":" + PORT)
   console.log("data dir: " + DATA)
 })
+
+// Finish in-flight responses instead of cutting a transfer mid-stream on restart.
+let shuttingDown = false
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => {
+    if (shuttingDown) return
+    shuttingDown = true
+    console.log("[" + signal + "] draining connections")
+    server.close(() => {
+      try { db.close() } catch { /* already closed */ }
+      process.exit(0)
+    })
+    setTimeout(() => process.exit(0), 15000).unref()
+  })
+}

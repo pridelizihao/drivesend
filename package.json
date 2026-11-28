@@ -9,5 +9,10 @@
     "start": "node src/server.ts",
     "dev": "node --watch src/server.ts"
   },
-  "engines": { "node": ">=22.5" }
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "sharp": "0.35.5"
+  }
 }

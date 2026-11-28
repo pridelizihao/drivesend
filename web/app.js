@@ -1,4 +1,5 @@
 import { sha256FileHex } from "./sha256.js"
+import { attachThumbnail } from "./thumbnail.js?v=1"
 
 const $ = (sel) => document.querySelector(sel)
 
@@ -91,6 +92,8 @@ const ICON_PATHS = {
   rename: "M4 20h4.2L19 9.2a2.1 2.1 0 00-3-3L5.2 17 4 20zM14.5 7.5l3 3",
   restore: "M4 12a8 8 0 108-8M4 12V6m0 6h6",
   open: "M14 4h6m0 0v6m0-6l-8 8M9 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-3",
+  versions: "M12 8v4l3 2M4.5 12a7.5 7.5 0 111.9 5M4.5 12V7.5m0 4.5H9",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
 }
 
 function opBtn(kind, title, onclick, variant) {
@@ -129,9 +132,6 @@ async function copyText(text) {
   }
 }
 
-// Thumbnails are the original file scaled down by the browser, so keep them lazy
-// and skip anything large: without a server-side decoder there is nothing to shrink.
-const THUMB_MAX_BYTES = 8 * 1024 * 1024
 const PDF_THUMB_MAX_BYTES = 40 * 1024 * 1024
 
 // ---------- pdf.js ----------
@@ -240,7 +240,8 @@ async function renderPdfThumb(id, item) {
 }
 
 function fileGlyph(item) {
-  const kind = previewKind(item.name)
+  if (item.thumbnail) return rasterGlyph(item, "icon raster-glyph")
+  const kind = item.kind === "file" ? previewKind(item.name) : null
   if (kind === "pdf" && pdfjs && item.size <= PDF_THUMB_MAX_BYTES) {
     const holder = el("div", { class: "thumb thumb-pdf" })
     const img = document.createElement("img")
@@ -262,20 +263,17 @@ function fileGlyph(item) {
     })
     return holder
   }
-  if (kind === "image" && item.size <= THUMB_MAX_BYTES) {
-    const img = document.createElement("img")
-    img.className = "thumb"
-    img.src = "api/download/" + item.id + "?inline=1"
-    img.loading = "lazy"
-    img.decoding = "async"
-    img.alt = ""
-    img.addEventListener("error", () => {
-      const fallback = el("div", { class: "icon", text: icon(item.name, item.kind) })
-      img.replaceWith(fallback)
-    })
-    return img
-  }
   return el("div", { class: "icon", text: icon(item.name, item.kind) })
+}
+
+function rasterGlyph(item, className) {
+  const glyph = el("div", { class: className, "aria-hidden": "true", text: icon(item.name, item.kind) })
+  if (item.thumbnail) {
+    const image = el("img", { class: "thumb", "data-thumbnail": item.thumbnail, decoding: "async", alt: "" })
+    glyph.append(image)
+    attachThumbnail(image)
+  }
+  return glyph
 }
 
 function toast(text, isError) {
@@ -286,7 +284,9 @@ function toast(text, isError) {
 
 function openModal(titleText, render) {
   const backdrop = el("div", { class: "modal-backdrop" })
-  const card = el("div", { class: "modal" }, [el("div", { class: "modal-title", text: titleText })])
+  const card = el("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "modal-title" }, [
+    el("div", { class: "modal-title", id: "modal-title", text: titleText }),
+  ])
   const body = el("div", { class: "modal-body" })
   card.append(body)
   backdrop.append(card)
@@ -325,12 +325,12 @@ function promptModal(titleText, defaultValue, placeholder, onOk) {
   })
 }
 
-function confirmModal(titleText, message, onOk) {
+function confirmModal(titleText, message, onOk, action = "删除") {
   openModal(titleText, (body, close) => {
     body.append(el("div", { class: "modal-text", text: message }))
     body.append(el("div", { class: "modal-actions" }, [
       el("button", { class: "btn ghost", text: "取消", onclick: close }),
-      el("button", { class: "btn danger", text: "删除", onclick: () => { close(); onOk() } }),
+      el("button", { class: "btn danger", text: action, onclick: () => { close(); onOk() } }),
     ]))
   })
 }
@@ -356,8 +356,8 @@ function openPreview(item, siblings) {
     modal.classList.add("preview")
     const stage = el("div", { class: "preview-stage" })
     const meta = el("div", { class: "hint preview-meta" })
-    const prev = el("button", { class: "preview-nav prev", text: "‹", title: "上一个" })
-    const next = el("button", { class: "preview-nav next", text: "›", title: "下一个" })
+    const prev = el("button", { class: "preview-nav prev", text: "‹", title: "上一个", "aria-label": "上一个" })
+    const next = el("button", { class: "preview-nav next", text: "›", title: "下一个", "aria-label": "下一个" })
 
     function show(i) {
       index = (i + files.length) % files.length
@@ -423,11 +423,10 @@ function openPreview(item, siblings) {
     document.addEventListener("keydown", onKey)
     api.onClose(() => document.removeEventListener("keydown", onKey))
 
-    body.append(stage, meta, el("div", { class: "modal-actions" }, [
+    body.append(stage, el("div", { class: "preview-pagination" }, [prev, meta, next]), el("div", { class: "modal-actions" }, [
       el("button", { class: "btn ghost", text: "下载", onclick: () => { window.location.href = "api/download/" + files[index].id } }),
       el("button", { class: "btn", text: "关闭", onclick: close }),
     ]))
-    body.append(prev, next)
     show(index)
   })
 }
@@ -499,7 +498,7 @@ async function loadShares() {
     toast(err.message, true)
     return
   }
-  if (renderId !== sharesRenderId) return
+  if (renderId !== sharesRenderId || state.view !== "shares" || state.searching) return
   const box = $("#crumbs")
   box.innerHTML = ""
   box.append(el("span", { text: "分享链接" }))
@@ -513,28 +512,39 @@ async function loadShares() {
     return
   }
   for (const share of data.items) {
-    const state2 = share.expired ? "已过期" : (share.expiresAt ? new Date(share.expiresAt).toLocaleString("zh-CN") : "永久有效")
-    const row = el("div", { class: "row" }, [
-      el("div", { class: "icon", text: icon(share.name) }),
-      el("div", { class: "name", text: share.name }),
-      el("div", { class: "size", text: state2 }),
-      el("div", { class: "time", text: "下载 " + share.downloads + " 次" }),
-      el("div", { class: "ops" }),
+    const glyph = rasterGlyph(share, "share-glyph icon")
+    const name = share.expired
+      ? el("span", { class: "name", text: share.name, title: share.name })
+      : el("a", { class: "name", href: share.url, target: "_blank", rel: "noopener", text: share.name, title: share.name })
+    const info = el("div", { class: "share-info" }, [
+      name,
+      el("div", { class: "share-details", text: (share.kind === "folder" ? "文件夹" : humanSize(share.size)) + " · 下载 " + share.downloads + " 次" }),
     ])
-    const ops = row.querySelector(".ops")
-    ops.append(opBtn("share", "复制链接", async () => {
-      const ok = await copyText(location.origin + share.url)
-      toast(ok ? "已复制" : "复制失败，请手动选中")
-    }))
-    ops.append(opBtn("trash", "撤销链接", async () => {
-      try {
-        await api("api/shares/" + share.token, { method: "DELETE" })
-        loadShares()
-      } catch (err) {
-        toast(err.message, true)
-      }
+    const validity = share.expired ? "已过期" : share.expiresAt
+      ? "有效期至 " + new Date(share.expiresAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })
+      : "永久有效"
+    const status = el("div", { class: "share-status" + (share.expired ? " is-expired" : ""), text: validity })
+    const ops = el("div", { class: "ops" })
+    if (!share.expired) {
+      ops.append(el("button", { class: "btn ghost small", text: "复制链接", onclick: async () => {
+        const ok = await copyText(location.origin + share.url)
+        toast(ok ? "已复制" : "复制失败，可在分享页复制地址栏链接")
+      } }))
+    }
+    ops.append(opBtn("trash", "撤销链接", () => {
+      confirmModal("撤销分享", "撤销后，原链接将无法访问「" + share.name + "」。", async () => {
+        try {
+          await api("api/shares/" + share.token, { method: "DELETE" })
+          await loadShares()
+          toast("已撤销分享")
+        } catch (err) {
+          toast(err.message, true)
+        }
+      }, "撤销")
     }, "danger"))
-    list.append(row)
+    list.append(el("div", { class: "row share-row" }, [
+      glyph, info, status, ops,
+    ]))
   }
 }
 
@@ -548,6 +558,61 @@ async function moveNode(nodeId, targetId, nodeName) {
   } catch (err) {
     toast(err.message, true)
   }
+}
+
+async function openVersions(item) {
+  let data
+  try {
+    data = await api("api/nodes/" + item.id + "/versions")
+  } catch (err) {
+    toast(err.message, true)
+    return
+  }
+  openModal("「" + item.name + "」的历史版本", (body, close) => {
+    const list = el("div", { class: "ver-list" })
+    list.append(el("div", { class: "ver-row current" }, [
+      el("div", { class: "ver-main" }, [
+        el("div", { class: "ver-when", text: "当前版本" }),
+        el("div", { class: "ver-size", text: humanSize(data.current.size) }),
+      ]),
+    ]))
+    if (!data.items.length) {
+      list.append(el("div", { class: "hint", text: "还没有历史版本。每次「替换为新版本」都会把旧内容存到这里。" }))
+    }
+    for (const version of data.items) {
+      list.append(el("div", { class: "ver-row" }, [
+        el("div", { class: "ver-main" }, [
+          el("div", { class: "ver-when", text: new Date(version.at).toLocaleString("zh-CN") }),
+          el("div", { class: "ver-size", text: humanSize(version.size) }),
+        ]),
+        el("div", { class: "ver-ops" }, [
+          el("button", {
+            class: "btn ghost small", text: "下载",
+            onclick: () => { window.location.href = "api/nodes/" + item.id + "/versions/" + version.id + "/download" },
+          }),
+          el("button", {
+            class: "btn ghost small", text: "恢复",
+            onclick: async () => {
+              try {
+                await post("api/nodes/" + item.id + "/versions/" + version.id + "/restore", {})
+                toast("已恢复到该版本")
+                close()
+                loadFiles(state.parent)
+                refreshState()
+              } catch (err) {
+                toast(err.message, true)
+              }
+            },
+          }),
+        ]),
+      ]))
+    }
+    body.append(list)
+    body.append(el("div", { class: "hint", text: "最多保留最近 " + (data.maxVersions || 10) + " 个版本，更早的会自动清理。" }))
+    body.append(el("div", { class: "modal-actions" }, [
+      el("button", { class: "btn", text: "关闭", onclick: close }),
+    ]))
+  })
 }
 
 function openRename(item) {
@@ -669,7 +734,7 @@ function clearSelection() {
 
 function makeCheckbox(item) {
   const wrap = el("label", { class: "pick-wrap" })
-  const box = el("input", { type: "checkbox", class: "pick" })
+  const box = el("input", { type: "checkbox", class: "pick", "aria-label": "选择 " + item.name })
   box.addEventListener("change", () => {
     if (box.checked) state.selection.add(item.id)
     else state.selection.delete(item.id)
@@ -799,8 +864,10 @@ async function loadSearch(query) {
     const isFolder = item.kind === "folder"
     const row = el("div", { class: "row" }, [
       fileGlyph(item),
-      el("div", {
+      el("button", {
+        type: "button",
         class: "name" + (isFolder ? " folder" : ""),
+        title: item.name,
         text: item.name,
         onclick: () => {
         if (isFolder) { $("#searchInput").value = ""; exitSearch(); loadFiles(item.id) }
@@ -830,6 +897,8 @@ function setView(view) {
   }
   $("#newFolder").style.display = view === "inbox" || view === "trash" || view === "shares" ? "none" : ""
   $("#qrBtn").hidden = view !== "inbox"
+  $("#zipBtn").hidden = view !== "files" || !state.parent
+  $("#pickFolder").style.display = view === "trash" || view === "shares" ? "none" : ""
   $("#pick").style.display = view === "trash" || view === "shares" ? "none" : ""
   clearSelection()
   if (view === "files") loadFiles(state.parent)
@@ -874,8 +943,31 @@ function renderCrumbs() {
   box.append(el("button", { text: "全部文件", onclick: () => loadFiles(null) }))
   for (const crumb of state.breadcrumb) {
     box.append(el("span", { class: "sep", text: "/" }))
-    box.append(el("button", { text: crumb.name, onclick: () => loadFiles(crumb.id) }))
+    box.append(el("button", { text: crumb.name, title: crumb.name, onclick: () => loadFiles(crumb.id) }))
   }
+  box.scrollLeft = box.scrollWidth
+}
+
+function addFileMenu(ops, name) {
+  const actions = [...ops.children]
+  const more = opBtn("more", "文件操作", () => {
+    openModal(name, (body, close, card, modal) => {
+      card.classList.add("file-menu")
+      for (const action of actions) {
+        body.append(el("button", {
+          type: "button",
+          class: "file-menu-action" + (action.classList.contains("danger") ? " danger-text" : ""),
+          text: action.title,
+          onclick: () => { close(); action.click() },
+        }))
+      }
+      body.append(el("button", { type: "button", class: "btn ghost", text: "取消", onclick: close }))
+      body.querySelector("button").focus()
+      modal.onClose(() => more.focus())
+    })
+  }, "row-more")
+  more.setAttribute("aria-haspopup", "dialog")
+  ops.append(more)
 }
 
 function renderFiles() {
@@ -887,11 +979,13 @@ function renderFiles() {
   }
   for (const item of state.items) {
     const isFolder = item.kind === "folder"
-    const row = el("div", { class: "row", "data-id": item.id }, [
+    const row = el("div", { class: "row row-file", "data-id": item.id }, [
       makeCheckbox(item),
       fileGlyph(item),
-      el("div", {
+      el("button", {
+        type: "button",
         class: "name" + (isFolder ? " folder" : ""),
+        title: item.name,
         text: item.name,
         onclick: () => {
           if (isFolder) loadFiles(item.id)
@@ -907,6 +1001,7 @@ function renderFiles() {
       ops.append(opBtn("download", "下载", () => { window.location.href = "api/download/" + item.id }))
     }
     ops.append(opBtn("share", "分享链接", () => openShare(item)))
+    if (!isFolder && item.versions > 0) ops.append(opBtn("versions", "历史版本", () => openVersions(item)))
     ops.append(opBtn("move", "移动到…", () => openMove(item, state.parent)))
     ops.append(opBtn("rename", "重命名", () => openRename(item)))
 
@@ -948,6 +1043,7 @@ function renderFiles() {
         }
       })
     }, "danger"))
+    addFileMenu(ops, item.name)
     list.append(row)
   }
   if (state.hasMore) {
@@ -1067,6 +1163,8 @@ function jobCard(name) {
   }
 }
 
+const UPLOAD_CONCURRENCY = 3
+
 async function uploadFile(file, parentId) {
   const card = jobCard(file.name)
   try {
@@ -1078,15 +1176,27 @@ async function uploadFile(file, parentId) {
       return
     }
     const chunkSize = init.chunkSize || 4194304
-    let offset = 0
-    while (offset < file.size) {
-      const part = file.slice(offset, Math.min(offset + chunkSize, file.size))
-      const buf = await part.arrayBuffer()
-      const res = await fetch("api/upload/" + init.uploadId + "?offset=" + offset, { method: "PUT", body: buf })
-      if (!res.ok) throw new Error("chunk failed: HTTP " + res.status)
-      offset += buf.byteLength
-      card.progress(offset / file.size)
+    // Chunks are addressed by offset, so several can be in flight at once. On a
+    // high-latency link that is the difference between one round trip per chunk
+    // and three of them at a time.
+    const offsets = []
+    for (let offset = 0; offset < file.size; offset += chunkSize) offsets.push(offset)
+    let uploaded = 0
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < offsets.length) {
+        const index = cursor++
+        const start = offsets[index]
+        const part = file.slice(start, Math.min(start + chunkSize, file.size))
+        const buf = await part.arrayBuffer()
+        const res = await fetch("api/upload/" + init.uploadId + "?offset=" + start, { method: "PUT", body: buf })
+        if (!res.ok) throw new Error("chunk failed: HTTP " + res.status)
+        uploaded += buf.byteLength
+        card.progress(uploaded / file.size)
+      }
     }
+    const lanes = Math.min(UPLOAD_CONCURRENCY, offsets.length || 1)
+    await Promise.all(Array.from({ length: lanes }, worker))
     const done = await post("api/upload/" + init.uploadId + "/complete", {})
     card.done()
     return done
@@ -1099,16 +1209,42 @@ async function uploadFile(file, parentId) {
 
 async function uploadMany(files) {
   const target = state.view === "inbox" ? "inbox" : state.parent
-  for (const file of files) {
-    try {
-      await uploadFile(file, target)
-    } catch (err) {
-      // already surfaced by uploadFile
+  // Files from a folder picker carry a relative path; keep the tree by creating
+  // the missing folders first, reusing any that already exist.
+  const madeDirs = new Map()
+  async function ensureDir(relPath) {
+    if (!relPath) return target
+    if (madeDirs.has(relPath)) return madeDirs.get(relPath)
+    const parts = relPath.split("/")
+    let parentId = target
+    let acc = ""
+    for (const part of parts) {
+      acc = acc ? acc + "/" + part : part
+      if (madeDirs.has(acc)) { parentId = madeDirs.get(acc); continue }
+      try {
+        const res = await post("api/folders", { name: part, parentId })
+        madeDirs.set(acc, res.id)
+        parentId = res.id
+      } catch (err) {
+        return parentId
+      }
     }
+    return parentId
+  }
+  for (const file of files) {
+    const rel = file.webkitRelativePath || ""
+    const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : ""
+    if (dir) {
+      const parentId = await ensureDir(dir)
+      try { await uploadFile(file, parentId) } catch (err) { /* reported by uploadFile */ }
+      continue
+    }
+    try { await uploadFile(file, target) } catch (err) { /* reported by uploadFile */ }
   }
   if (state.view === "inbox") loadInbox()
   else if (state.view === "files") loadFiles(state.parent)
   refreshState()
+  return
 }
 
 async function refreshState() {
@@ -1170,6 +1306,16 @@ function connectEvents() {
 $("#deviceName").textContent = deviceLabel
 $("#pick").addEventListener("click", () => $("#fileInput").click())
 $("#fileInput").addEventListener("change", (event) => {
+  const files = Array.from(event.target.files || [])
+  event.target.value = ""
+  if (files.length) uploadMany(files)
+})
+$("#zipBtn").addEventListener("click", () => {
+  if (!state.parent) return
+  window.location.href = "api/zip?node=" + encodeURIComponent(state.parent)
+})
+$("#pickFolder").addEventListener("click", () => $("#folderInput").click())
+$("#folderInput").addEventListener("change", (event) => {
   const files = Array.from(event.target.files || [])
   event.target.value = ""
   if (files.length) uploadMany(files)
@@ -1248,6 +1394,13 @@ window.addEventListener("drop", (event) => {
   const files = Array.from(event.dataTransfer?.files || [])
   if (files.length) uploadMany(files)
 })
+
+if ("serviceWorker" in navigator) {
+  // Registered relative to the page so it works under a sub-path deployment.
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => { /* offline shell is optional */ })
+  })
+}
 
 connectEvents()
 refreshState()

@@ -48,7 +48,7 @@ for (const [label, html] of [["file share", filePage], ["folder share", folderPa
 }
 
 // subfolder navigation must stay inside the prefix too
-const subHref = internalLinks(folderPage).find((u) => u.includes("?p="))
+const subHref = internalLinks(folderPage).find((u) => /\/s\/[A-Za-z0-9_-]+\?p=/.test(u))
 check("folder row link found", !!subHref, internalLinks(folderPage).slice(0, 5))
 if (subHref) {
   const subHtml = await (await fetch("http://" + new URL(BASE).host + subHref)).text()
@@ -71,4 +71,4 @@ await j("/api/nodes/" + folder.data.id + "?purge=1", { method: "DELETE" })
 await j("/api/nodes/" + fileId + "?purge=1", { method: "DELETE" })
 console.log("---")
 console.log("pass=" + pass + " fail=" + fail)
-process.exit(fail === 0 ? 0 : 1)
+process.exitCode = fail === 0 ? 0 : 1
