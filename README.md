@@ -196,6 +196,14 @@ GET    /api/pair-url               生成带令牌的登录地址（供二维码
 GET    /api/events                 SSE：inbox / files 事件
 ```
 
+## 用 Docker 跑
+
+[[[bash
+docker compose up -d --build
+]]]
+
+数据落在 `./data`。镜像基于 `node:22-alpine`，没有构建步骤，也没有运行时依赖。
+
 ## 部署
 
 以 systemd + nginx 反向代理为例。

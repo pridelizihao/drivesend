@@ -1,0 +1,14 @@
+services:
+  drivesend:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      # 公网部署请设置访问令牌；留空则只能在创建账户后登录
+      DS_TOKEN: ""
+      # 子路径部署时设置为 /drive，并让反向代理剥掉同名前缀
+      BASE_PATH: ""
+      QUOTA_BYTES: "16106127360"
+    volumes:
+      - ./data:/data
