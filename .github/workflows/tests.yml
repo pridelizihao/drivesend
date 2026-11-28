@@ -6,7 +6,46 @@ on:
   pull_request:
 
 jobs:
-  e2e:
+  suite:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [smoke, inbox, move, trash, delete, version, versions, share, sharepage, paging, preview, viewer, cache, ops]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # sharp backs server-side share thumbnails and is an optional dependency.
+      - name: Install optional dependencies
+        run: npm install --no-audit --no-fund || true
+
+      - name: Start server
+        run: |
+          rm -rf .ci-data
+          PORT=8787 DATA_DIR=$PWD/.ci-data MAX_VERSIONS=3 node src/server.ts > /tmp/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8787/health >/dev/null && exit 0
+            sleep 0.5
+          done
+          echo "server did not become healthy"; cat /tmp/server.log; exit 1
+
+      - name: Run suite
+        env:
+          BASE: http://127.0.0.1:8787
+          ROOT: http://127.0.0.1:8787
+          SUITE: ${{ matrix.suite }}
+        run: |
+          node "test/$SUITE.mjs" || {
+            echo "--- failing suite: $SUITE"
+            echo "--- server log"
+            tail -40 /tmp/server.log
+            exit 1
+          }
+
+  subpath:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,45 +53,19 @@ jobs:
         with:
           node-version: 22
 
-      # sharp backs the server-side share thumbnails. It is an optional dependency,
-      # so the app also runs without it; installing keeps that path covered.
-      - name: Install optional dependencies
-        run: npm install --no-audit --no-fund || true
-
-      - name: Start server (root path)
+      - name: Start server under /drive
         run: |
           rm -rf .ci-data
-          PORT=8787 DATA_DIR=$PWD/.ci-data MAX_VERSIONS=3 node src/server.ts &
-          for i in $(seq 1 40); do
-            curl -fsS http://127.0.0.1:8787/health >/dev/null && break
+          PORT=8787 BASE_PATH=/drive DATA_DIR=$PWD/.ci-data node src/server.ts > /tmp/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8787/drive/health >/dev/null && exit 0
             sleep 0.5
           done
-
-      - name: Run suites
-        env:
-          BASE: http://127.0.0.1:8787
-          ROOT: http://127.0.0.1:8787
-        run: |
-          fail=0
-          for t in smoke inbox move trash delete version versions share sharepage paging preview viewer cache ops; do
-            echo "::group::$t"
-            node "test/$t.mjs" || fail=1
-            echo "::endgroup::"
-          done
-          exit $fail
-
-      - name: Start server (sub-path)
-        run: |
-          rm -rf .ci-data2
-          PORT=8788 BASE_PATH=/drive DATA_DIR=$PWD/.ci-data2 node src/server.ts &
-          for i in $(seq 1 40); do
-            curl -fsS http://127.0.0.1:8788/health >/dev/null && break
-            sleep 0.5
-          done
+          cat /tmp/server.log; exit 1
 
       - name: Sub-path links
         env:
-          BASE: http://127.0.0.1:8788/drive
+          BASE: http://127.0.0.1:8787/drive
         run: node test/subpath.mjs
 
   bare-checkout:
@@ -65,9 +78,9 @@ jobs:
       - name: Boots without any dependency installed
         run: |
           rm -rf .bare-data
-          PORT=8789 DATA_DIR=$PWD/.bare-data node src/server.ts &
-          for i in $(seq 1 40); do
+          PORT=8789 DATA_DIR=$PWD/.bare-data node src/server.ts > /tmp/bare.log 2>&1 &
+          for i in $(seq 1 60); do
             curl -fsS http://127.0.0.1:8789/health && exit 0
             sleep 0.5
           done
-          echo "server did not start without node_modules" && exit 1
+          echo "server did not start without node_modules"; cat /tmp/bare.log; exit 1
