@@ -812,7 +812,11 @@ a:hover { text-decoration: underline; }
   .side .nav-item { flex: 0 0 auto; }
   .meter { border: 0; padding: 0; margin: 0; width: 100%; }
   .row:not(.share-row) { grid-template-columns: 28px minmax(0, 1fr) 62px 100px 84px; }
-  .row.row-file { grid-template-columns: 20px 28px minmax(0, 1fr) 62px 100px 138px; }
+  .row.row-file { grid-template-columns: 20px 28px minmax(0, 1fr) 62px 100px 52px; }
+  /* Six icons do not fit in this width, so tablets use the same overflow menu
+     as phones instead of clipping the row. */
+  .row-file .ops > :not(.row-more) { display: none; }
+  .row-file .ops .row-more { display: inline-flex; }
   .op { width: 26px; height: 26px; }
 }
 
