@@ -108,8 +108,11 @@ const css = await fetch(BASE + "/share.css")
 check("share assets work without sign-in", css.ok && css.headers.get("content-type")?.startsWith("text/css"), css.status)
 await css.arrayBuffer()
 
+// Declared outside the guard: block-scoped consts would not be visible below.
+let thumbnailUrl = null
+let etag = null
 if (sharp) {
-const thumbnailUrl = BASE + "/s/" + ftoken + "/thumbnail?p=" + firstImage
+thumbnailUrl = BASE + "/s/" + ftoken + "/thumbnail?p=" + firstImage
 const thumbnail = await fetch(thumbnailUrl)
 const thumbnailBytes = Buffer.from(await thumbnail.arrayBuffer())
 check("shared thumbnail is a smaller WebP", thumbnail.ok && thumbnail.headers.get("content-type") === "image/webp" && thumbnailBytes.length < png.length, thumbnail.status)
@@ -117,7 +120,7 @@ if (thumbnail.ok) {
   const dimensions = await sharp(thumbnailBytes).metadata()
   check("thumbnail fits 192 px", dimensions.width === 192 && dimensions.height === 144, dimensions)
 }
-const etag = thumbnail.headers.get("etag")
+etag = thumbnail.headers.get("etag")
 const notModified = await fetch(thumbnailUrl, { headers: { "if-none-match": etag || "" } })
 check("thumbnail can be revalidated", notModified.status === 304, notModified.status)
 }
@@ -134,7 +137,7 @@ const privateAnonymous = await fetch(ORIGIN + privateThumbPath)
 check("private thumbnail requires sign-in", privateAnonymous.status === 401, privateAnonymous.status)
 await privateAnonymous.arrayBuffer()
 }
-if (sharp) {
+if (sharp && thumbnailUrl) {
   const outdated = await fetch(thumbnailUrl + "&v=old-version")
   check("stale version cannot seed the cache with a replacement", outdated.status === 404, outdated.status)
   await outdated.arrayBuffer()
@@ -189,7 +192,7 @@ await sibling.arrayBuffer()
 
 // --- revoked link ---
 await j("/api/shares/" + ftoken, { method: "DELETE" })
-if (sharp) {
+if (sharp && thumbnailUrl) {
   const revokedThumbnail = await fetch(thumbnailUrl, { headers: { "if-none-match": etag || "" } })
   check("revoked thumbnail cannot be revalidated", revokedThumbnail.status === 404, revokedThumbnail.status)
   await revokedThumbnail.arrayBuffer()
