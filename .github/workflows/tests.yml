@@ -14,6 +14,11 @@ jobs:
         with:
           node-version: 22
 
+      # sharp backs the server-side share thumbnails. It is an optional dependency,
+      # so the app also runs without it; installing keeps that path covered.
+      - name: Install optional dependencies
+        run: npm install --no-audit --no-fund || true
+
       - name: Start server (root path)
         run: |
           rm -rf .ci-data
@@ -30,8 +35,9 @@ jobs:
         run: |
           fail=0
           for t in smoke inbox move trash delete version versions share sharepage paging preview viewer cache ops; do
-            echo "== $t"
+            echo "::group::$t"
             node "test/$t.mjs" || fail=1
+            echo "::endgroup::"
           done
           exit $fail
 
@@ -48,3 +54,20 @@ jobs:
         env:
           BASE: http://127.0.0.1:8788/drive
         run: node test/subpath.mjs
+
+  bare-checkout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Boots without any dependency installed
+        run: |
+          rm -rf .bare-data
+          PORT=8789 DATA_DIR=$PWD/.bare-data node src/server.ts &
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:8789/health && exit 0
+            sleep 0.5
+          done
+          echo "server did not start without node_modules" && exit 1

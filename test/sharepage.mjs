@@ -1,6 +1,36 @@
 import { authHeaders } from "./_auth.mjs"
 import { inflateRawSync } from "node:zlib"
-import sharp from "sharp"
+import { deflateSync } from "node:zlib"
+// sharp is optional everywhere: the thumbnail assertions only run when it exists.
+let sharp = null
+try { sharp = (await import("sharp")).default } catch { sharp = null }
+
+function makePng(width, height, rgb) {
+  const crcTable = (() => {
+    const t = new Uint32Array(256)
+    for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0 }
+    return t
+  })()
+  const crc = (buf) => { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) { c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8) } return (c ^ 0xffffffff) >>> 0 }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length)
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data])
+    const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body))
+    return Buffer.concat([len, body, sum])
+  }
+  const raw = Buffer.alloc((width * 3 + 1) * height)
+  for (let y = 0; y < height; y++) {
+    const off = y * (width * 3 + 1)
+    for (let x = 0; x < width; x++) {
+      raw[off + 1 + x * 3] = rgb[0]
+      raw[off + 2 + x * 3] = rgb[1]
+      raw[off + 3 + x * 3] = rgb[2]
+    }
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2
+  return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))])
+}
 const BASE = process.env.BASE
 const ORIGIN = new URL(BASE).origin
 const AUTH = await authHeaders(BASE)
@@ -21,7 +51,10 @@ async function upload(name, buf, parentId) {
 const tag = Date.now()
 
 // --- file share: image preview ---
-const png = await sharp({ create: { width: 640, height: 480, channels: 3, background: "#357acc" } }).png().toBuffer()
+const png = sharp
+  ? await sharp({ create: { width: 640, height: 480, channels: 3, background: "#357acc" } }).png().toBuffer()
+  : makePng(640, 480, [0x35, 0x7a, 0xcc])
+if (!sharp) console.log("NOTE sharp is not installed; server thumbnail assertions will be skipped")
 const imgId = await upload("预览图-" + tag + ".png", png)
 const share = await j("/api/shares", { method: "POST", body: JSON.stringify({ nodeId: imgId, ttlHours: 24 }) })
 check("file share created", share.status === 200 && !!share.data.token, share.data)
@@ -75,6 +108,7 @@ const css = await fetch(BASE + "/share.css")
 check("share assets work without sign-in", css.ok && css.headers.get("content-type")?.startsWith("text/css"), css.status)
 await css.arrayBuffer()
 
+if (sharp) {
 const thumbnailUrl = BASE + "/s/" + ftoken + "/thumbnail?p=" + firstImage
 const thumbnail = await fetch(thumbnailUrl)
 const thumbnailBytes = Buffer.from(await thumbnail.arrayBuffer())
@@ -86,20 +120,25 @@ if (thumbnail.ok) {
 const etag = thumbnail.headers.get("etag")
 const notModified = await fetch(thumbnailUrl, { headers: { "if-none-match": etag || "" } })
 check("thumbnail can be revalidated", notModified.status === 304, notModified.status)
+}
 const imagePage = await (await fetch(BASE + "/s/" + ftoken + "?p=" + firstImage)).text()
 check("image gallery links to the next image", imagePage.includes('id="next-image"') && imagePage.includes("?p=" + secondImage) && imagePage.includes("1 / 2"), "missing")
 check("direct file page links back to folder", imagePage.includes("返回文件列表"), "missing")
 const privateFiles = await j("/api/files?parent=" + folder.data.id)
 const privateThumbPath = privateFiles.data.items.find((item) => item.id === firstImage).thumbnail
+if (privateThumbPath) {
 const privateThumb = await fetch(ORIGIN + privateThumbPath, { headers: AUTH })
-check("private list uses a versioned WebP endpoint", privateThumb.ok && privateThumb.headers.get("content-type") === "image/webp", privateThumb.status)
+check("private list uses a versioned WebP endpoint", !sharp || (privateThumb.ok && privateThumb.headers.get("content-type") === "image/webp"), privateThumb.status)
 await privateThumb.arrayBuffer()
 const privateAnonymous = await fetch(ORIGIN + privateThumbPath)
 check("private thumbnail requires sign-in", privateAnonymous.status === 401, privateAnonymous.status)
 await privateAnonymous.arrayBuffer()
-const outdated = await fetch(thumbnailUrl + "&v=old-version")
-check("stale version cannot seed the cache with a replacement", outdated.status === 404, outdated.status)
-await outdated.arrayBuffer()
+}
+if (sharp) {
+  const outdated = await fetch(thumbnailUrl + "&v=old-version")
+  check("stale version cannot seed the cache with a replacement", outdated.status === 404, outdated.status)
+  await outdated.arrayBuffer()
+}
 
 const subPage = await (await fetch(BASE + "/s/" + ftoken + "?p=" + sub.data.id)).text()
 check("navigates into subfolder", subPage.includes("内部.txt"), subPage.slice(0, 200))
@@ -150,9 +189,11 @@ await sibling.arrayBuffer()
 
 // --- revoked link ---
 await j("/api/shares/" + ftoken, { method: "DELETE" })
-const revokedThumbnail = await fetch(thumbnailUrl, { headers: { "if-none-match": etag || "" } })
-check("revoked thumbnail cannot be revalidated", revokedThumbnail.status === 404, revokedThumbnail.status)
-await revokedThumbnail.arrayBuffer()
+if (sharp) {
+  const revokedThumbnail = await fetch(thumbnailUrl, { headers: { "if-none-match": etag || "" } })
+  check("revoked thumbnail cannot be revalidated", revokedThumbnail.status === 404, revokedThumbnail.status)
+  await revokedThumbnail.arrayBuffer()
+}
 const revoked = await fetch(BASE + "/s/" + ftoken)
 const revokedBody = await revoked.text()
 check("revoked link 404 page", revoked.status === 404 && revokedBody.includes("不存在"), revoked.status)

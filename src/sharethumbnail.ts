@@ -1,5 +1,3 @@
-import sharp from "sharp"
-
 const MAX_BYTES = 32 * 1024 * 1024
 const MAX_PIXELS = 40_000_000
 const CACHE_SIZE = 256
@@ -21,14 +19,36 @@ export function thumbnailHref(url: string, node: ThumbnailNode): string | null {
   return url + (url.includes("?") ? "&" : "?") + "v=" + thumbnailVersion(node.blob_hash)
 }
 
-// Only these raster loaders are needed, even if a file has a misleading extension.
-sharp.block({ operation: ["VipsForeignLoad"] })
-sharp.unblock({
-  operation: ["VipsForeignLoadHeifFile", "VipsForeignLoadNsgifFile", "VipsForeignLoadGifFile",
-    "VipsForeignLoadJpegFile", "VipsForeignLoadPngFile", "VipsForeignLoadWebpFile"],
-})
-sharp.cache(false)
-sharp.concurrency(1)
+// sharp is a native dependency. It is optional on purpose: the app must boot from a
+// bare checkout (and in CI) without it, in which case share links simply fall back
+// to the client-side thumbnails the main app already uses.
+type SharpFactory = (input: string, options?: any) => any
+let sharpFactory: SharpFactory | null = null
+let sharpState: "unknown" | "ready" | "missing" = "unknown"
+
+async function loadSharp(): Promise<SharpFactory | null> {
+  if (sharpState === "ready") return sharpFactory
+  if (sharpState === "missing") return null
+  try {
+    const mod: any = await import("sharp")
+    const factory = (mod?.default ?? mod) as any
+    // Only raster loaders are needed, even if a file has a misleading extension.
+    factory.block({ operation: ["VipsForeignLoad"] })
+    factory.unblock({
+      operation: ["VipsForeignLoadHeifFile", "VipsForeignLoadNsgifFile", "VipsForeignLoadGifFile",
+        "VipsForeignLoadJpegFile", "VipsForeignLoadPngFile", "VipsForeignLoadWebpFile"],
+    })
+    factory.cache(false)
+    factory.concurrency(1)
+    sharpFactory = factory
+    sharpState = "ready"
+    return factory
+  } catch (err: any) {
+    sharpState = "missing"
+    console.warn("[thumbnail] sharp unavailable, share thumbnails disabled:", err?.message)
+    return null
+  }
+}
 
 const cache = new Map<string, Buffer | null>()
 const pending = new Map<string, Promise<Buffer | null>>()
@@ -47,6 +67,8 @@ export async function shareThumbnail(file: string, hash: string): Promise<Buffer
 
   const job = queue.then(async () => {
     try {
+      const sharp = await loadSharp()
+      if (!sharp) return null
       const image = await sharp(file, { autoOrient: true, limitInputPixels: MAX_PIXELS })
         .resize(192, 192, { fit: "inside", withoutEnlargement: true })
         .webp({ quality: 76 })
