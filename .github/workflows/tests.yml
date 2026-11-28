@@ -32,18 +32,28 @@ jobs:
           done
           echo "server did not become healthy"; cat /tmp/server.log; exit 1
 
+      # Failures are surfaced as annotations: they are readable through the public
+      # API, while job logs are not.
       - name: Run suite
         env:
           BASE: http://127.0.0.1:8787
           ROOT: http://127.0.0.1:8787
           SUITE: ${{ matrix.suite }}
         run: |
-          node "test/$SUITE.mjs" || {
-            echo "--- failing suite: $SUITE"
-            echo "--- server log"
-            tail -40 /tmp/server.log
+          set +e
+          node "test/$SUITE.mjs" > /tmp/out.log 2>&1
+          code=$?
+          cat /tmp/out.log
+          if [ $code -ne 0 ]; then
+            while IFS= read -r line; do
+              echo "::error title=$SUITE::$line"
+            done < <(grep -E "^FAIL|Error|not defined|not a function" /tmp/out.log | head -6)
+            while IFS= read -r line; do
+              echo "::error title=$SUITE-tail::$line"
+            done < <(tail -12 /tmp/out.log)
+            echo "--- server log"; tail -20 /tmp/server.log
             exit 1
-          }
+          fi
 
   subpath:
     runs-on: ubuntu-latest
