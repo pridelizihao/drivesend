@@ -982,7 +982,7 @@ function renderFiles() {
   const list = $("#list")
   list.innerHTML = ""
   if (!state.items.length) {
-    list.append(el("div", { class: "empty", text: "这里还是空的 —— 把文件拖进来试试" }))
+    list.append(el("div", { class: "empty", text: "这里还是空的 —— 拖进来，或点「上传文件」添加" }))
     return
   }
   for (const item of state.items) {

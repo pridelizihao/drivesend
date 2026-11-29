@@ -931,9 +931,20 @@ a:hover { text-decoration: underline; }
     height: 38px; min-height: 38px; padding: 0 12px;
     border-radius: 11px; font-size: 15px;
   }
-  .actions { gap: 8px; }
-  .actions .btn { min-height: 36px; padding: 0 14px; font-size: 13.5px; }
-  .actions .btn:active { transform: scale(0.96); }
+  /* Primary action takes its own full-width row; the rest share rows of two.
+     Without this four buttons squeeze in one row and the labels wrap vertically. */
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: stretch; }
+  .actions .btn {
+    flex: 1 1 0; min-width: 0;
+    min-height: 38px; padding: 0 6px;
+    border-radius: 11px; font-size: 13px; font-weight: 500;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .actions #pick {
+    flex: 1 0 100%; order: -1;
+    border-radius: 12px; font-weight: 600; font-size: 14.5px;
+  }
+  .actions .btn:active { transform: scale(0.97); }
 
   /* two compact lines per row, like a native file list */
   .list { border-radius: 13px; }
