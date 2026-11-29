@@ -890,15 +890,22 @@ function exitSearch() {
   $("#searchInput").blur()
 }
 
+// Depends on state.parent, which changes on every folder navigation, so it cannot
+// live in setView alone: entering a folder goes through loadFiles.
+function syncToolbar() {
+  const view = state.view
+  $("#qrBtn").hidden = view !== "inbox"
+  $("#zipBtn").hidden = view !== "files" || !state.parent
+  $("#pickFolder").style.display = view === "trash" || view === "shares" ? "none" : ""
+}
+
 function setView(view) {
   state.view = view
   for (const btn of document.querySelectorAll(".nav-item")) {
     btn.classList.toggle("is-active", btn.dataset.view === view)
   }
   $("#newFolder").style.display = view === "inbox" || view === "trash" || view === "shares" ? "none" : ""
-  $("#qrBtn").hidden = view !== "inbox"
-  $("#zipBtn").hidden = view !== "files" || !state.parent
-  $("#pickFolder").style.display = view === "trash" || view === "shares" ? "none" : ""
+  syncToolbar()
   $("#pick").style.display = view === "trash" || view === "shares" ? "none" : ""
   clearSelection()
   if (view === "files") loadFiles(state.parent)
@@ -932,6 +939,7 @@ async function loadFiles(parent, append) {
     renderCrumbs()
     renderFiles()
     updateBatchBar()
+    syncToolbar()
   } catch (err) {
     toast(err.message, true)
   }

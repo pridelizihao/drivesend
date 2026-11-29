@@ -300,6 +300,7 @@ node test/sharepage.mjs  # 分享页预览、文件夹浏览、zip、越权访�
 node test/subpath.mjs    # 子路径部署：所有内部链接必须带 BASE_PATH 前缀（11 项断言）
 node test/versions.mjs   # 历史版本下载、回滚与清理（10 项断言）
 node test/ops.mjs        # 健康检查、安全头、PWA 资源、文件夹打包（13 项断言）
+node test/ui.mjs         # 工具栏按钮接线与打包下载接口（10 项断言）
 node test/sha256.mjs     # 纯 JS SHA-256 与原生实现比对
 ```
 

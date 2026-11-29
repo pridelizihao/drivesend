@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [smoke, inbox, move, trash, delete, version, versions, share, sharepage, paging, preview, viewer, cache, ops]
+        suite: [smoke, inbox, move, trash, delete, version, versions, share, sharepage, paging, preview, viewer, cache, ops, ui]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
