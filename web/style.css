@@ -21,6 +21,8 @@
   --menu-bg: #f4f6fa;
   --status-bg: #eef5ff;
   --status-ink: #005ead;
+  --seg-active: #fff;
+  --row-active: rgba(0, 0, 0, 0.035);
 }
 
 * { box-sizing: border-box; }
@@ -393,7 +395,12 @@ button { font: inherit; color: inherit; }
   border-bottom: 1px solid var(--hairline);
   transition: background 0.12s ease;
 }
-.row-file { grid-template-columns: 20px 32px minmax(0, 1fr) 104px 142px 152px; }
+.row-file { grid-template-columns: 20px 32px minmax(0, 1fr) 246px 152px; }
+/* Size and modified time share one line so the row reads as two lines, not three. */
+.row-file > .meta { display: flex; align-items: baseline; justify-content: flex-end; gap: 10px; min-width: 0; }
+.meta .size, .meta .time { color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.meta .size:empty { display: none; }
+.meta .size:not(:empty)::after { content: "·"; margin: 0 6px 0 2px; opacity: 0.5; }
 .row:last-child { border-bottom: 0; }
 .row:hover { background: rgba(255, 255, 255, 0.7); }
 .row.is-selected { background: rgba(0, 113, 227, 0.08); }
@@ -787,6 +794,8 @@ a:hover { text-decoration: underline; }
     --menu-bg: rgba(255, 255, 255, 0.08);
     --status-bg: rgba(10, 132, 255, 0.2);
     --status-ink: #74b9ff;
+    --seg-active: rgba(255, 255, 255, 0.14);
+    --row-active: rgba(255, 255, 255, 0.06);
   }
   body::before { filter: blur(46px) saturate(120%) brightness(0.55); }
   .top { background: rgba(18, 20, 26, 0.7); }
@@ -812,7 +821,7 @@ a:hover { text-decoration: underline; }
   .side .nav-item { flex: 0 0 auto; }
   .meter { border: 0; padding: 0; margin: 0; width: 100%; }
   .row:not(.share-row) { grid-template-columns: 28px minmax(0, 1fr) 62px 100px 84px; }
-  .row.row-file { grid-template-columns: 20px 28px minmax(0, 1fr) 62px 100px 52px; }
+  .row.row-file { grid-template-columns: 20px 28px minmax(0, 1fr) 1fr 52px; }
   /* Six icons do not fit in this width, so tablets use the same overflow menu
      as phones instead of clipping the row. */
   .row-file .ops > :not(.row-more) { display: none; }
@@ -887,3 +896,106 @@ a:hover { text-decoration: underline; }
 @media (min-width: 420px) and (max-width: 600px) {
   .search, .actions { grid-column: auto; }
 }
+
+/* ---------- phone refinement ---------- */
+@media (max-width: 600px) {
+  body { -webkit-tap-highlight-color: transparent; }
+
+  .top { padding: calc(6px + env(safe-area-inset-top)) 14px 7px; }
+  .brand { font-size: 16px; letter-spacing: -0.015em; gap: 8px; }
+  .pill { font-size: 11px; padding: 2px 8px; }
+
+  .layout { gap: 10px; padding: 8px 12px calc(88px + env(safe-area-inset-bottom)); }
+
+  /* navigation reads as a segmented control, not a panel */
+  .side { padding: 4px; gap: 2px; border-radius: 13px; }
+  .side .nav-item {
+    min-height: 38px; padding: 0 4px; border-radius: 10px;
+    font-size: 13px; font-weight: 500; color: var(--ink-2);
+    transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+  }
+  .side .nav-item.is-active {
+    background: var(--seg-active); color: var(--ink); font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 1px 1px rgba(0, 0, 0, 0.04);
+  }
+  .side .nav-item:active { transform: scale(0.97); }
+  .side .badge { top: 4px; right: 4px; }
+  .meter { padding: 5px 6px 1px; gap: 8px; }
+  #usage { font-size: 11px; font-weight: 500; color: var(--ink-3); }
+  .quota-bar { height: 3px; flex: 0 0 96px; }
+
+  .toolbar { gap: 8px; margin-bottom: 9px; }
+  .crumbs { font-size: 12.5px; color: var(--ink-2); }
+  .crumbs button { min-height: 30px; padding: 2px 7px; border-radius: 9px; }
+  .search input, .search input:focus {
+    height: 38px; min-height: 38px; padding: 0 12px;
+    border-radius: 11px; font-size: 15px;
+  }
+  .actions { gap: 8px; }
+  .actions .btn { min-height: 36px; padding: 0 14px; font-size: 13.5px; }
+  .actions .btn:active { transform: scale(0.96); }
+
+  /* two compact lines per row, like a native file list */
+  .list { border-radius: 13px; }
+  .row { position: relative; border-bottom: 0; }
+  .row::after {
+    content: ""; position: absolute; left: 58px; right: 0; bottom: 0;
+    height: 1px; background: var(--hairline);
+  }
+  .row:last-child::after { display: none; }
+  .row.row-file {
+    grid-template-columns: 24px 26px minmax(0, 1fr) 34px;
+    grid-template-areas: "select glyph name ops" "select glyph meta ops";
+    align-items: center;
+    gap: 1px 9px;
+    padding: 8px 10px;
+    min-height: 56px;
+  }
+  .row.row-file > .meta {
+    grid-area: meta; justify-self: start;
+    display: flex; align-items: baseline; gap: 0; min-width: 0;
+  }
+  .meta .size, .meta .time { color: var(--ink-3); font-size: 12px; }
+  .row .name { font-size: 15px; font-weight: 500; line-height: 1.25; -webkit-line-clamp: 1; }
+  .pick-wrap { min-height: 30px; opacity: 1; }
+  /* a ring, not a white disc: the disc reads as a filled radio button */
+  .pick {
+    width: 17px; height: 17px; border-radius: 50%;
+    border: 1.5px solid rgba(142, 142, 147, 0.5); background: transparent;
+  }
+  .pick:checked { background: var(--blue); border-color: var(--blue); }
+  .pick:checked::after { left: 4.5px; top: 1px; }
+  .op { width: 34px; height: 34px; border-radius: 9px; background: transparent; color: var(--ink-3); }
+  #pick { flex: 1; }
+  .row-file .ops .row-more:active { background: var(--row-active); }
+  .row-file .ops .row-more { width: 34px; height: 34px; }
+  .row:active { background: var(--row-active); }
+
+  .share-row { padding: 10px; gap: 7px 10px; }
+  .share-row .ops .btn { min-height: 34px; padding: 0 12px; font-size: 12.5px; }
+  .share-status { padding: 3px 8px; border-radius: 7px; }
+  .empty { padding: 44px 16px; font-size: 13px; }
+
+  /* dialogs rise from the bottom edge, like a native sheet */
+  .modal-backdrop { align-items: flex-end; padding: 0; }
+  .modal {
+    width: 100%; max-width: 100%;
+    border-radius: 20px 20px 0 0;
+    padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+    max-height: 88vh; max-height: 88dvh;
+    animation: sheet-up 0.26s cubic-bezier(0.22, 0.9, 0.28, 1);
+  }
+  .modal::before {
+    content: ""; position: absolute; top: 7px; left: 50%; transform: translateX(-50%);
+    width: 36px; height: 4px; border-radius: 980px; background: rgba(142, 142, 147, 0.4);
+  }
+  .modal-title { margin-top: 6px; font-size: 16px; }
+  .modal.preview { width: 100%; border-radius: 20px 20px 0 0; }
+  @keyframes sheet-up { from { transform: translateY(18px); opacity: 0; } }
+  .toast { font-size: 12.5px; padding: 9px 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+

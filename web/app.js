@@ -793,7 +793,7 @@ async function loadTrash() {
     const row = el("div", { class: "row" }, [
       el("div", { class: "icon", text: icon(item.name, item.kind) }),
       el("div", { class: "name", text: item.name }),
-      el("div", { class: "size", text: item.kind === "folder" ? "—" : humanSize(item.size) }),
+      el("div", { class: "size", text: item.kind === "folder" ? "" : humanSize(item.size) }),
       el("div", { class: "time", text: ago(item.deletedAt) + "删除" }),
       el("div", { class: "ops" }),
     ])
@@ -874,7 +874,7 @@ async function loadSearch(query) {
         else openPreview(item, data.items)
       },
       }),
-      el("div", { class: "size", text: isFolder ? "—" : humanSize(item.size) }),
+      el("div", { class: "size", text: isFolder ? "" : humanSize(item.size) }),
       el("div", { class: "time", text: item.path || "根目录" }),
       el("div", { class: "ops" }),
     ])
@@ -1000,8 +1000,10 @@ function renderFiles() {
           else openPreview(item, state.items)
         },
       }),
-      el("div", { class: "size", text: isFolder ? "—" : humanSize(item.size) }),
-      el("div", { class: "time", text: ago(item.mtime) }),
+      el("div", { class: "meta" }, [
+        el("span", { class: "size", text: isFolder ? "" : humanSize(item.size) }),
+        el("span", { class: "time", text: ago(item.mtime) }),
+      ]),
       el("div", { class: "ops" }),
     ])
     const ops = row.querySelector(".ops")
@@ -1410,7 +1412,9 @@ if ("serviceWorker" in navigator) {
   })
 }
 
-connectEvents()
+// noevents is for headless screenshots: an open EventSource keeps the page from
+// ever reporting "finished loading", so a capture would hang.
+if (!location.search.includes("noevents=1")) connectEvents()
 refreshState()
 loadFiles(null)
 setInterval(refreshState, 20000)
