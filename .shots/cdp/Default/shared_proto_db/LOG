@@ -1,2 +1,3 @@
-2026/11/29-13:23:02.690 1a594 Creating DB E:\online_drive\.shots\cdp\Default\shared_proto_db since it was missing.
-2026/11/29-13:23:02.727 1a594 Reusing MANIFEST E:\online_drive\.shots\cdp\Default\shared_proto_db/MANIFEST-000001
+2026/11/29-14:03:36.429 19820 Reusing MANIFEST E:\online_drive\.shots\cdp\Default\shared_proto_db/MANIFEST-000001
+2026/11/29-14:03:36.430 19820 Recovering log #3
+2026/11/29-14:03:36.430 19820 Reusing old log E:\online_drive\.shots\cdp\Default\shared_proto_db/000003.log 

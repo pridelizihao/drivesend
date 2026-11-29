@@ -1,2 +1,3 @@
-2026/11/29-13:23:01.893 1e594 Creating DB E:\online_drive\.shots\cdp\Default\Extension Rules since it was missing.
-2026/11/29-13:23:02.288 1e594 Reusing MANIFEST E:\online_drive\.shots\cdp\Default\Extension Rules/MANIFEST-000001
+2026/11/29-14:03:36.348 20154 Reusing MANIFEST E:\online_drive\.shots\cdp\Default\Extension Rules/MANIFEST-000001
+2026/11/29-14:03:36.369 20154 Recovering log #3
+2026/11/29-14:03:36.370 20154 Reusing old log E:\online_drive\.shots\cdp\Default\Extension Rules/000003.log 

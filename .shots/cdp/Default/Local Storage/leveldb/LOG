@@ -1,2 +1,3 @@
-2026/11/29-13:23:02.641 1fc2c Creating DB E:\online_drive\.shots\cdp\Default\Local Storage\leveldb since it was missing.
-2026/11/29-13:23:02.768 1fc2c Reusing MANIFEST E:\online_drive\.shots\cdp\Default\Local Storage\leveldb/MANIFEST-000001
+2026/11/29-14:03:36.396 1e908 Reusing MANIFEST E:\online_drive\.shots\cdp\Default\Local Storage\leveldb/MANIFEST-000001
+2026/11/29-14:03:36.398 1e908 Recovering log #3
+2026/11/29-14:03:36.403 1e908 Reusing old log E:\online_drive\.shots\cdp\Default\Local Storage\leveldb/000003.log 

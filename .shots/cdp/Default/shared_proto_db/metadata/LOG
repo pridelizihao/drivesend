@@ -1,2 +1,3 @@
-2026/11/29-13:23:02.390 1a594 Creating DB E:\online_drive\.shots\cdp\Default\shared_proto_db\metadata since it was missing.
-2026/11/29-13:23:02.634 1a594 Reusing MANIFEST E:\online_drive\.shots\cdp\Default\shared_proto_db\metadata/MANIFEST-000001
+2026/11/29-14:03:36.420 19820 Reusing MANIFEST E:\online_drive\.shots\cdp\Default\shared_proto_db\metadata/MANIFEST-000001
+2026/11/29-14:03:36.420 19820 Recovering log #3
+2026/11/29-14:03:36.420 19820 Reusing old log E:\online_drive\.shots\cdp\Default\shared_proto_db\metadata/000003.log 

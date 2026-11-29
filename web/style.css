@@ -188,6 +188,18 @@ button { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .user-btn:hover { background: #fff; }
+
+.theme-btn {
+  width: 30px; height: 30px; padding: 0;
+  display: inline-grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: var(--chip-bg); color: var(--ink-2);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.theme-btn:hover { background: var(--row-active); color: var(--ink); }
+.theme-btn:active { transform: scale(0.92); }
+.theme-btn svg { width: 16px; height: 16px; display: block; }
 .user-menu {
   position: absolute;
   right: 24px;
@@ -778,8 +790,8 @@ a:hover { text-decoration: underline; }
 ::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.16); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+/* dark theme, switched by the theme controller in app.js */
+html[data-theme="dark"] {
     --bg: #0b0d12;
     --ink: #f2f2f7;
     --ink-2: #a1a1aa;
@@ -797,23 +809,59 @@ a:hover { text-decoration: underline; }
     --seg-active: rgba(255, 255, 255, 0.14);
     --row-active: rgba(255, 255, 255, 0.06);
   }
-  body::before { filter: blur(46px) saturate(120%) brightness(0.55); }
-  .top { background: rgba(18, 20, 26, 0.7); }
-  .nav-item.is-active { background: rgba(255, 255, 255, 0.1); }
-  .row:hover { background: rgba(255, 255, 255, 0.06); }
-  .btn.ghost { background: rgba(255, 255, 255, 0.08); color: var(--ink); border-color: rgba(255, 255, 255, 0.08); }
-  .btn.ghost:hover { background: rgba(255, 255, 255, 0.14); }
-  .search input { background: rgba(255, 255, 255, 0.08); color: var(--ink); border-color: rgba(255, 255, 255, 0.1); }
-  .search input:focus { background: rgba(255, 255, 255, 0.12); }
-  .modal, .batch-bar, .toast, .job, .user-menu, .preview-nav { background: rgba(30, 32, 40, 0.95); color: var(--ink); }
-  .field { background: rgba(255, 255, 255, 0.08); color: var(--ink); border-color: rgba(255, 255, 255, 0.12); }
-  .seg { background: rgba(255, 255, 255, 0.07); }
-  .seg-item.is-on { background: rgba(255, 255, 255, 0.16); color: var(--ink); }
-  .picker { background: rgba(255, 255, 255, 0.05); }
-  .pdf-btn, .op { background: rgba(255, 255, 255, 0.09); color: var(--ink-2); }
-  .thumb { background: rgba(255, 255, 255, 0.08); }
-  .drop { background: rgba(10, 12, 16, 0.8); }
-}
+
+html[data-theme="dark"] body::before { filter: blur(46px) saturate(120%) brightness(0.55); }
+
+html[data-theme="dark"] .top { background: rgba(18, 20, 26, 0.7); }
+
+html[data-theme="dark"] .nav-item.is-active { background: rgba(255, 255, 255, 0.1); }
+
+html[data-theme="dark"] .row:hover { background: rgba(255, 255, 255, 0.06); }
+
+html[data-theme="dark"] .btn.ghost { background: rgba(255, 255, 255, 0.08); color: var(--ink); border-color: rgba(255, 255, 255, 0.08); }
+
+html[data-theme="dark"] .btn.ghost:hover { background: rgba(255, 255, 255, 0.14); }
+
+html[data-theme="dark"] .search input { background: rgba(255, 255, 255, 0.08); color: var(--ink); border-color: rgba(255, 255, 255, 0.1); }
+
+html[data-theme="dark"] .search input:focus { background: rgba(255, 255, 255, 0.12); }
+
+html[data-theme="dark"] .modal,
+html[data-theme="dark"] .batch-bar,
+html[data-theme="dark"] .toast,
+html[data-theme="dark"] .job,
+html[data-theme="dark"] .user-menu,
+html[data-theme="dark"] .preview-nav { background: rgba(30, 32, 40, 0.95); color: var(--ink); }
+
+html[data-theme="dark"] .field { background: rgba(255, 255, 255, 0.08); color: var(--ink); border-color: rgba(255, 255, 255, 0.12); }
+
+html[data-theme="dark"] .seg { background: rgba(255, 255, 255, 0.07); }
+
+html[data-theme="dark"] .seg-item.is-on { background: rgba(255, 255, 255, 0.16); color: var(--ink); }
+
+html[data-theme="dark"] .picker { background: rgba(255, 255, 255, 0.05); }
+
+html[data-theme="dark"] .pdf-btn,
+html[data-theme="dark"] .op { background: rgba(255, 255, 255, 0.09); color: var(--ink-2); }
+
+html[data-theme="dark"] .thumb { background: rgba(255, 255, 255, 0.08); }
+
+html[data-theme="dark"] .drop { background: rgba(10, 12, 16, 0.8); }
+
+/* surfaces the first dark pass missed */
+html[data-theme="dark"] .user-btn { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.12); color: var(--ink); }
+html[data-theme="dark"] .user-btn:hover { background: rgba(255, 255, 255, 0.16); }
+html[data-theme="dark"] .pill { background: rgba(255, 255, 255, 0.1); color: var(--ink-2); }
+html[data-theme="dark"] .theme-btn { background: rgba(255, 255, 255, 0.1); }
+html[data-theme="dark"] .user-menu button:hover,
+html[data-theme="dark"] .picker-item:hover,
+html[data-theme="dark"] .crumbs button:hover { background: rgba(255, 255, 255, 0.1); color: var(--ink); }
+html[data-theme="dark"] .op:hover { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
+html[data-theme="dark"] .pdf-btn:hover { background: rgba(255, 255, 255, 0.12); }
+html[data-theme="dark"] .preview-stage { background: rgba(255, 255, 255, 0.05); }
+html[data-theme="dark"] .share-url { background: rgba(255, 255, 255, 0.07); color: var(--ink-2); }
+html[data-theme="dark"] .ver-row { background: rgba(255, 255, 255, 0.06); }
+html[data-theme="dark"] .ver-row.current { background: rgba(10, 132, 255, 0.18); }
 
 @media (max-width: 940px) {
   .layout { grid-template-columns: minmax(0, 1fr); padding: 16px 16px 80px; }

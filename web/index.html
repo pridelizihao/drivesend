@@ -4,14 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f5f7">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>DriveSend</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="DriveSend">
-<link rel="stylesheet" href="style.css?v=26">
+<link rel="stylesheet" href="style.css?v=27">
+<script>
+// Resolved before first paint so the page never flashes the wrong theme.
+(function () {
+  try {
+    var mode = localStorage.getItem("ds.theme") || "auto"
+    var hour = new Date().getHours()
+    var night = hour >= 19 || hour < 7
+    var theme = mode === "dark" || mode === "light" ? mode : (night ? "dark" : "light")
+    document.documentElement.dataset.theme = theme
+    document.documentElement.style.colorScheme = theme
+    var meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#0b0d12" : "#f5f5f7")
+  } catch (e) { /* private mode without storage */ }
+})()
+</script>
 </head>
 <body>
 <header class="top">
@@ -19,6 +34,7 @@
   <div class="me">
     <span id="deviceName">本机</span>
     <span id="conn" class="pill">连接中</span>
+    <button id="themeBtn" class="theme-btn" type="button" title="主题" aria-label="主题"></button>
     <button id="userBtn" class="user-btn" hidden><span id="userName"></span></button>
     <div id="userMenu" class="user-menu" hidden>
       <button id="logoutBtn">退出登录</button>
@@ -73,6 +89,6 @@
 <div id="toasts" class="toasts"></div>
 <script src="qrcode.js?v=1"></script>
 <script src="vendor/pdf.min.js?v=1"></script>
-<script type="module" src="app.js?v=24"></script>
+<script type="module" src="app.js?v=25"></script>
 </body>
 </html>

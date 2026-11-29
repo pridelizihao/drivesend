@@ -22,6 +22,13 @@ check("navigation refreshes the toolbar", loadFilesBody.includes("syncToolbar()"
 check("zip click hits the api", /#zipBtn"\)\.addEventListener[\s\S]{0,220}api\/zip\?node=/.test(app), "handler missing")
 check("folder upload input exists", /id="folderInput"[^>]*webkitdirectory/.test(html), "missing")
 
+// --- theme controller ---
+check("header has a theme button", /id="themeBtn"/.test(html), "missing")
+check("theme resolved before first paint", /documentElement.dataset.theme/.test(html) && /localStorage.getItem\("ds\.theme"\)/.test(html), "missing")
+check("auto mode is time based", /THEME_NIGHT_START/.test(app) && /hour >= THEME_NIGHT_START \|\| hour < THEME_NIGHT_END/.test(app), "missing")
+check("clicking the button cycles the mode", /cycleTheme/.test(app) && /auto: "light", light: "dark", dark: "auto"/.test(app), "missing")
+check("theme is persisted", /localStorage.setItem\(THEME_KEY, next\)/.test(app), "missing")
+
 // --- behaviour: the endpoint the button calls ---
 const stamp = Date.now()
 const folder = await j("/api/folders", { method: "POST", body: JSON.stringify({ name: "UI打包-" + stamp }) })

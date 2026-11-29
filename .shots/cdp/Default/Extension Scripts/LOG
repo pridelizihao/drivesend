@@ -1,2 +1,3 @@
-2026/11/29-13:23:02.519 1e594 Creating DB E:\online_drive\.shots\cdp\Default\Extension Scripts since it was missing.
-2026/11/29-13:23:02.648 1e594 Reusing MANIFEST E:\online_drive\.shots\cdp\Default\Extension Scripts/MANIFEST-000001
+2026/11/29-14:03:36.386 20154 Reusing MANIFEST E:\online_drive\.shots\cdp\Default\Extension Scripts/MANIFEST-000001
+2026/11/29-14:03:36.388 20154 Recovering log #3
+2026/11/29-14:03:36.388 20154 Reusing old log E:\online_drive\.shots\cdp\Default\Extension Scripts/000003.log 

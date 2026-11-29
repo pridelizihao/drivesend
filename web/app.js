@@ -94,6 +94,77 @@ const ICON_PATHS = {
   open: "M14 4h6m0 0v6m0-6l-8 8M9 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-3",
   versions: "M12 8v4l3 2M4.5 12a7.5 7.5 0 111.9 5M4.5 12V7.5m0 4.5H9",
   more: "M5 12h.01M12 12h.01M19 12h.01",
+  sun: "M12 4.2v1.6M12 18.2v1.6M4.2 12h1.6M18.2 12h1.6M6.5 6.5l1.1 1.1M16.4 16.4l1.1 1.1M17.5 6.5l-1.1 1.1M7.6 16.4l-1.1 1.1M12 8.4a3.6 3.6 0 100 7.2 3.6 3.6 0 000-7.2z",
+  moon: "M20 14.2A8.2 8.2 0 019.8 4 8.4 8.4 0 1020 14.2z",
+}
+
+const THEME_KEY = "ds.theme"
+// Auto switches at these hours; the OS preference wins when it asks for dark.
+const THEME_NIGHT_START = 19
+const THEME_NIGHT_END = 7
+
+function themeMode() {
+  const stored = localStorage.getItem(THEME_KEY)
+  return stored === "light" || stored === "dark" || stored === "auto" ? stored : "auto"
+}
+
+function resolveTheme(mode) {
+  if (mode === "light" || mode === "dark") return mode
+  const hour = new Date().getHours()
+  return hour >= THEME_NIGHT_START || hour < THEME_NIGHT_END ? "dark" : "light"
+}
+
+function iconSvg(kind) {
+  const ns = "http://www.w3.org/2000/svg"
+  const svg = document.createElementNS(ns, "svg")
+  svg.setAttribute("viewBox", "0 0 24 24")
+  svg.setAttribute("fill", "none")
+  svg.setAttribute("stroke", "currentColor")
+  svg.setAttribute("stroke-width", "1.7")
+  svg.setAttribute("stroke-linecap", "round")
+  svg.setAttribute("stroke-linejoin", "round")
+  const path = document.createElementNS(ns, "path")
+  path.setAttribute("d", ICON_PATHS[kind])
+  svg.append(path)
+  return svg
+}
+
+function applyTheme(mode, announce) {
+  const resolved = resolveTheme(mode)
+  document.documentElement.dataset.theme = resolved
+  document.documentElement.style.colorScheme = resolved
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute("content", resolved === "dark" ? "#0b0d12" : "#f5f5f7")
+  const button = $("#themeBtn")
+  if (button) {
+    button.innerHTML = ""
+    button.append(iconSvg(mode === "auto" ? "versions" : resolved === "dark" ? "moon" : "sun"))
+    const label = mode === "auto"
+      ? "主题：自动（" + THEME_NIGHT_START + ":00–" + String(THEME_NIGHT_END).padStart(2, "0") + ":00 深色）"
+      : "主题：" + (mode === "dark" ? "深色" : "浅色")
+    button.title = label
+    button.setAttribute("aria-label", label)
+  }
+  if (announce) {
+    toast(mode === "auto" ? "主题跟随时间切换" : mode === "dark" ? "已切换到深色" : "已切换到浅色")
+  }
+}
+
+function cycleTheme() {
+  const next = { auto: "light", light: "dark", dark: "auto" }[themeMode()] || "auto"
+  localStorage.setItem(THEME_KEY, next)
+  applyTheme(next, true)
+}
+
+function startThemeClock() {
+  applyTheme(themeMode(), false)
+  // Re-evaluate on the minute so the switch happens near the boundary, and when the
+  // tab regains focus after sitting in the background.
+  setInterval(() => { if (themeMode() === "auto") applyTheme("auto", false) }, 60000)
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && themeMode() === "auto") applyTheme("auto", false)
+  })
+
 }
 
 function opBtn(kind, title, onclick, variant) {
@@ -1414,6 +1485,9 @@ if ("serviceWorker" in navigator) {
 
 // noevents is for headless screenshots: an open EventSource keeps the page from
 // ever reporting "finished loading", so a capture would hang.
+$("#themeBtn").addEventListener("click", cycleTheme)
+startThemeClock()
+
 if (!location.search.includes("noevents=1")) connectEvents()
 refreshState()
 loadFiles(null)
