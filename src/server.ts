@@ -944,7 +944,15 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const buf = await readBody(req, CHUNK + 1024)
     if (buf.length === 0) return sendJson(res, 200, { received: upload.received })
     if (offset + buf.length > upload.size + 1024) return fail(res, 400, "chunk exceeds declared size")
-    const fh = await openFd(upload.path, "a+")
+    // "a+" is append mode: with O_APPEND the kernel ignores the position and writes at
+    // EOF, which corrupts the file whenever chunks arrive out of order (parallel
+    // uploads) or a chunk spans past the current end. Open for random access instead.
+    let fh
+    try {
+      fh = await openFd(upload.path, "r+")
+    } catch {
+      fh = await openFd(upload.path, "w+")
+    }
     try {
       await fh.write(buf, 0, buf.length, offset)
     } finally {
@@ -968,6 +976,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     }
     const actual = await hashFile(upload.path)
     if (upload.hash && upload.hash !== actual) {
+      console.warn("[upload] hash mismatch name=" + upload.name + " size=" + info.size +
+        " expected=" + upload.hash.slice(0, 12) + " actual=" + actual.slice(0, 12) +
+        " received=" + upload.received)
       await removeQuiet(upload.path)
       return fail(res, 400, "hash mismatch")
     }

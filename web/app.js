@@ -1248,8 +1248,27 @@ const UPLOAD_CONCURRENCY = 3
 
 async function uploadFile(file, parentId) {
   const card = jobCard(file.name)
-  try {
-    const hash = await sha256Of(file)
+  const hash = await sha256Of(file)
+  // A dropped connection can leave a chunk short; the assembled file then fails the
+  // server's hash check. Sending it once more is cheaper than making the user retry.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await sendFile(file, parentId, hash, card, attempt > 0)
+    } catch (err) {
+      const retryable = /hash mismatch|size mismatch|chunk failed/.test(err.message || "")
+      if (attempt === 0 && retryable) {
+        card.progress(0)
+        continue
+      }
+      card.fail("失败")
+      toast(file.name + "：" + err.message, true)
+      throw err
+    }
+  }
+}
+
+async function sendFile(file, parentId, hash, card, isRetry) {
+  {
     const init = await post("api/upload/init", { name: file.name, size: file.size, hash, parentId })
     if (init.instant) {
       card.progress(1)
@@ -1279,12 +1298,8 @@ async function uploadFile(file, parentId) {
     const lanes = Math.min(UPLOAD_CONCURRENCY, offsets.length || 1)
     await Promise.all(Array.from({ length: lanes }, worker))
     const done = await post("api/upload/" + init.uploadId + "/complete", {})
-    card.done()
+    card.done(isRetry ? "重传成功" : undefined)
     return done
-  } catch (err) {
-    card.fail("失败")
-    toast(file.name + "：" + err.message, true)
-    throw err
   }
 }
 
